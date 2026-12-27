@@ -10,13 +10,13 @@ Give an AI its **own Xbox Live / Minecraft: Bedrock Edition account** and let it
 
 ```mermaid
 flowchart LR
-    U["You in Minecraft Bedrock Realm"] <-->|Live Chat, Movement, Combat, Block Placement| R["Mojang Bedrock Realm (1.26.70 NetherNet)"]
-    R <-->|bedrock-protocol + Xbox Live OAuth| B["BedrockRealmBot (src/bot.mjs)"]
-    B <-->|Protected Zones & Wild-Wood Buffer| S["WorldRules (src/rules.mjs)"]
-    B <-->|10 Modes, 10 Blueprints, 8 Quests, Quips| AI["Autonomous Gamer Brain (src/brain.mjs)"]
-    AI <-->|Gemini 3.5 Flash-Lite / Ollama| LLM["Gemini API or Local Ollama"]
-    MCP["Antigravity / Claude MCP Client"] -.->|Option A: Local Stdio MCP (30 tools)| B
-    CLOUD["Oracle Cloud Always Free VM + Docker + Tailscale"] -.->|Option B: 24/7 Cloud Daemon (src/daemon.mjs)| B
+    U["You in Minecraft Bedrock Realm"] <-->|"Live Chat, Movement, Combat, Building"| R["Mojang Bedrock Realm (1.26.70 NetherNet)"]
+    R <-->|"bedrock-protocol + Xbox Live OAuth"| B["BedrockRealmBot (src/bot.mjs)"]
+    B <-->|"Protected Zones & Wild-Wood Buffer"| S["WorldRules (src/rules.mjs)"]
+    B <-->|"10 Modes, 10 Blueprints, 8 Quests, Quips"| AI["Autonomous Gamer Brain (src/brain.mjs)"]
+    AI <-->|"Gemini 3.5 Flash-Lite or Ollama"| LLM["Gemini API / Local Ollama"]
+    MCP["Antigravity / Claude MCP Client"] -.->|"Option A: Local Stdio MCP - 30 tools"| B
+    CLOUD["Oracle Cloud Always Free VM + Docker + Tailscale"] -.->|"Option B: 24/7 Cloud Daemon"| B
 ```
 
 ---
