@@ -1,0 +1,1489 @@
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const bedrock = require('bedrock-protocol');
+const { Authflow, Titles } = require('prismarine-auth');
+const { RealmAPI } = require('prismarine-realms');
+const { CURRENT_VERSION } = require('bedrock-protocol/src/options');
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_PROFILES_FOLDER = path.resolve(__dirname, '..', 'auth-cache');
+
+const FACE_MAP = {
+  down: 0,
+  up: 1,
+  north: 2,
+  south: 3,
+  west: 4,
+  east: 5,
+};
+
+const FACE_VECTORS = {
+  0: { x: 0, y: -1, z: 0 },
+  1: { x: 0, y: 1, z: 0 },
+  2: { x: 0, y: 0, z: -1 },
+  3: { x: 0, y: 0, z: 1 },
+  4: { x: -1, y: 0, z: 0 },
+  5: { x: 1, y: 0, z: 0 },
+};
+
+const EMPTY_ITEM = {
+  network_id: 0,
+  count: 0,
+  metadata: 0,
+  has_stack_id: false,
+  block_runtime_id: 0,
+  extra: { has_nbt: false, can_place_on: [], can_destroy: [] },
+};
+
+function toNumber(v, fallback = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function normalizeAngle(deg) {
+  let a = deg % 360;
+  if (a > 180) a -= 360;
+  if (a < -180) a += 360;
+  return a;
+}
+
+function dist3(a, b) {
+  return Math.hypot((a.x ?? 0) - (b.x ?? 0), (a.y ?? 0) - (b.y ?? 0), (a.z ?? 0) - (b.z ?? 0));
+}
+
+export class BedrockRealmBot {
+  constructor(options = {}) {
+    this.configuredUsername = options.username || process.env.MINECRAFT_USERNAME || 'BedrockAIBot';
+    this.profilesFolder = options.profilesFolder || process.env.MINECRAFT_AUTH_CACHE || DEFAULT_PROFILES_FOLDER;
+    this.log = options.onLog || ((msg) => console.error(`[bedrock-mcp] ${msg}`));
+    this.rules = options.rules || null;
+    this.onChat = options.onChat || null;
+    this.onHealthChange = options.onHealthChange || null;
+
+    this.client = null;
+    this.state = 'disconnected'; // disconnected | connecting | spawned
+    this.lastError = null;
+    this.lastMsaPrompt = null;
+    this.connectedTarget = null;
+
+    this.profile = null;
+    this.runtimeEntityId = 0n;
+    this.uniqueEntityId = 0n;
+    this.gamemode = 'unknown';
+    this.worldGamemode = 'unknown';
+    this.dimension = 'overworld';
+
+    this.position = { x: 0, y: 64, z: 0 };
+    this.velocity = { x: 0, y: 0, z: 0 };
+    this.rotation = { pitch: 0, yaw: 0 };
+    this.onGround = true;
+    this.tick = 0n;
+    this.tickAnchor = 0n;
+    this.tickAnchorMs = Date.now();
+    this.loadingAckSent = false;
+    this.pendingTeleportAck = false;
+    this.health = null;
+    this.hunger = null;
+
+    // Item registry, recipe index, block runtime cache & inventory tracking
+    this.itemIdToName = new Map();
+    this.recipesByOutput = new Map(); // output item name -> [{ networkId, type, inputs, outputs }]
+    this.knownBlockRuntimeIds = new Map(); // "x,y,z" -> block_runtime_id (from update_block)
+    this.inventorySlots = new Array(36).fill(null); // 0..8 hotbar, 9..35 main inventory
+    this.selectedHotbarSlot = 0;
+
+    // Active movement / control state driven by 20Hz player_auth_input loop
+    this.tickTimer = null;
+    this.pendingTickActions = []; // one-shot block_action / transaction payloads for next player_auth_input tick
+    this.moveControl = {
+      forward: 0,
+      strafe: 0,
+      sprint: false,
+      jumpQueued: false,
+      sneaking: false,
+      prevSneaking: false,
+      prevSprinting: false,
+      moveUntilMs: 0,
+      walkTarget: null,
+      followPlayer: null, // { name, stopRadius, sprint, lastPos, stuckTicks }
+    };
+
+    // Tracked world info
+    this.playersByUuid = new Map();
+    this.playersByRuntimeId = new Map();
+    this.entitiesByRuntimeId = new Map(); // mobs & dropped items
+    this.chatLog = [];
+    this.commandOutputs = [];
+    this.pendingCommandResolvers = [];
+  }
+
+  createAuthflow() {
+    return new Authflow(
+      this.configuredUsername,
+      this.profilesFolder,
+      {
+        authTitle: Titles.MinecraftNintendoSwitch,
+        deviceType: 'Nintendo',
+        flow: 'live',
+      },
+      (codeData) => {
+        this.lastMsaPrompt = {
+          verification_uri: codeData.verification_uri,
+          user_code: codeData.user_code,
+          message: codeData.message,
+          timestamp: new Date().toISOString(),
+        };
+        this.log(
+          `Microsoft login required! Open ${codeData.verification_uri} and enter code ${codeData.user_code}`
+        );
+      }
+    );
+  }
+
+  resolveItemName(networkId) {
+    if (!networkId) return 'minecraft:air';
+    return this.itemIdToName.get(Number(networkId)) || `item#${networkId}`;
+  }
+
+  formatItem(raw) {
+    if (!raw || !raw.network_id || !raw.count) return null;
+    return {
+      name: this.resolveItemName(raw.network_id),
+      networkId: raw.network_id,
+      count: raw.count,
+      metadata: raw.metadata ?? 0,
+      blockRuntimeId: raw.block_runtime_id ?? 0,
+    };
+  }
+
+  async listRealms(inviteCode) {
+    const authflow = this.createAuthflow();
+    const version = CURRENT_VERSION.startsWith('1.') ? CURRENT_VERSION : `1.${CURRENT_VERSION}`;
+    const api = RealmAPI.from(authflow, 'bedrock', { minecraftVersion: version });
+    let accepted = null;
+    if (inviteCode) {
+      accepted = await api.getRealmFromInvite(inviteCode);
+    }
+    const realms = await api.getRealms();
+    return {
+      accepted: accepted
+        ? { id: accepted.id, name: accepted.name, state: accepted.state, expired: accepted.expired }
+        : null,
+      realms: realms.map((r) => ({
+        id: r.id,
+        name: r.name,
+        motd: r.motd || '',
+        state: r.state,
+        expired: Boolean(r.expired),
+        owner: r.owner || '',
+        maxPlayers: r.maxPlayers,
+      })),
+    };
+  }
+
+  async connect(params = {}) {
+    if (this.client) {
+      await this.disconnect();
+    }
+
+    this.state = 'connecting';
+    this.lastError = null;
+    this.lastMsaPrompt = null;
+    this.playersByUuid.clear();
+    this.playersByRuntimeId.clear();
+    this.entitiesByRuntimeId.clear();
+    this.inventorySlots = new Array(36).fill(null);
+    this.pendingTickActions = [];
+
+    const clientOptions = {
+      username: this.configuredUsername,
+      profilesFolder: this.profilesFolder,
+      raknetBackend: 'jsp-raknet',
+      nethernet: { webrtcBackend: 'werift' },
+      conLog: (msg) => this.log(String(msg)),
+      onMsaCode: (codeData) => {
+        this.lastMsaPrompt = {
+          verification_uri: codeData.verification_uri,
+          user_code: codeData.user_code,
+          message: codeData.message,
+          timestamp: new Date().toISOString(),
+        };
+        this.log(
+          `Microsoft login required! Open ${codeData.verification_uri} and enter code ${codeData.user_code}`
+        );
+      },
+    };
+
+    if (params.host) {
+      clientOptions.host = params.host;
+      clientOptions.port = params.port || 19132;
+      clientOptions.offline = Boolean(params.offline);
+      this.connectedTarget = `${clientOptions.host}:${clientOptions.port}`;
+    } else {
+      const realmsOpt = {};
+      if (params.realmId) {
+        realmsOpt.realmId = String(params.realmId);
+        this.connectedTarget = `Realm ID ${params.realmId}`;
+      } else if (params.realmInvite) {
+        realmsOpt.realmInvite = params.realmInvite;
+        this.connectedTarget = `Realm Invite ${params.realmInvite}`;
+      } else if (params.realmName) {
+        const needle = params.realmName.toLowerCase();
+        realmsOpt.pickRealm = (realms) => {
+          const match = realms.find((r) => r.name?.toLowerCase().includes(needle));
+          if (!match) {
+            throw new Error(
+              `No Realm matched "${params.realmName}". Available: ${realms.map((r) => `${r.name} (${r.id})`).join(', ')}`
+            );
+          }
+          this.connectedTarget = `Realm "${match.name}" (${match.id})`;
+          return match;
+        };
+      } else {
+        realmsOpt.pickRealm = (realms) => {
+          const active = realms.find((r) => !r.expired && r.state === 'OPEN') || realms[0];
+          if (!active) throw new Error('No Bedrock Realms available for this account.');
+          this.connectedTarget = `Realm "${active.name}" (${active.id})`;
+          return active;
+        };
+      }
+      clientOptions.realms = realmsOpt;
+    }
+
+    if (params.version) {
+      clientOptions.version = params.version;
+    }
+
+    const timeoutMs = params.timeoutMs || 45000;
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (fn, val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(val);
+      };
+
+      const timer = setTimeout(() => {
+        const extra = this.lastMsaPrompt
+          ? ` (Waiting for Microsoft sign-in at ${this.lastMsaPrompt.verification_uri} with code ${this.lastMsaPrompt.user_code})`
+          : '';
+        done(reject, new Error(`Timed out after ${timeoutMs}ms waiting to spawn${extra}`));
+      }, timeoutMs);
+
+      const client = bedrock.createClient(clientOptions);
+      this.client = client;
+
+      client.on('session', (profile) => {
+        this.profile = profile;
+        this.log(`Authenticated as ${profile.name} (XUID: ${profile.xuid})`);
+      });
+
+      client.on('item_registry', (packet) => {
+        const states = packet.itemstates || [];
+        for (const s of states) {
+          if (s && s.runtime_id != null && s.name) {
+            this.itemIdToName.set(Number(s.runtime_id), String(s.name));
+          }
+        }
+      });
+
+      client.on('crafting_data', (packet) => {
+        const recipes = packet.recipes || [];
+        for (const entry of recipes) {
+          const r = entry?.recipe;
+          if (!r || !Array.isArray(r.output) || !r.output.length) continue;
+          const outName = this.resolveItemName(r.output[0]?.network_id);
+          if (!outName || outName === 'minecraft:air') continue;
+          if (!this.recipesByOutput.has(outName)) this.recipesByOutput.set(outName, []);
+          this.recipesByOutput.get(outName).push({
+            networkId: r.network_id,
+            type: entry.type,
+            block: r.block,
+            outputCount: r.output[0]?.count ?? 1,
+          });
+        }
+      });
+
+      client.on('start_game', (packet) => {
+        this.runtimeEntityId = BigInt(packet.runtime_entity_id ?? 0);
+        this.uniqueEntityId = BigInt(packet.entity_id ?? 0);
+        this.gamemode = String(packet.player_gamemode ?? 'unknown');
+        this.worldGamemode = String(packet.world_gamemode ?? 'unknown');
+        this.dimension = String(packet.dimension ?? 'overworld');
+        if (packet.itemstates) {
+          for (const s of packet.itemstates) {
+            if (s && s.runtime_id != null && s.name) {
+              this.itemIdToName.set(Number(s.runtime_id), String(s.name));
+            }
+          }
+        }
+        if (packet.player_position) {
+          this.position = {
+            x: toNumber(packet.player_position.x),
+            y: toNumber(packet.player_position.y),
+            z: toNumber(packet.player_position.z),
+          };
+        }
+        if (packet.rotation) {
+          this.rotation = {
+            pitch: toNumber(packet.rotation.x),
+            yaw: toNumber(packet.rotation.z),
+          };
+        }
+        if (packet.current_tick != null) {
+          this.tick = BigInt(packet.current_tick);
+          this.tickAnchor = this.tick;
+          this.tickAnchorMs = Date.now();
+        }
+        this.loadingAckSent = false;
+      });
+
+      client.on('respawn', (packet) => {
+        if (packet.state === 1 && packet.position) {
+          const py = toNumber(packet.position.y);
+          if (py < 32000) {
+            this.position = {
+              x: toNumber(packet.position.x),
+              y: py,
+              z: toNumber(packet.position.z),
+            };
+          }
+          if (this.state !== 'spawned') {
+            client.queue('respawn', {
+              position: packet.position,
+              state: 2,
+              runtime_entity_id: this.runtimeEntityId,
+            });
+          }
+        }
+      });
+
+      const sendLoadingScreenAck = () => {
+        if (this.loadingAckSent) return;
+        this.loadingAckSent = true;
+        try {
+          client.queue('serverbound_loading_screen', { type: 1 });
+          client.queue('serverbound_loading_screen', { type: 2 });
+          this.log('Sent serverbound_loading_screen (1, 2) so Realm simulates player');
+        } catch (err) {
+          this.log(`serverbound_loading_screen error: ${err?.message || err}`);
+        }
+      };
+
+      client.on('play_status', (packet) => {
+        if (packet.status === 'player_spawn') {
+          sendLoadingScreenAck();
+        }
+      });
+
+      const isPlayerInventoryWindow = (packet) => {
+        const wid = packet.window_id;
+        const cid = packet.container?.container_id;
+        return (
+          wid === 'inventory' ||
+          wid === 0 ||
+          wid === 'hotbar' ||
+          wid === 122 ||
+          cid === 'inventory' ||
+          cid === 'hotbar' ||
+          cid === 'hotbar_and_inventory' ||
+          cid === 'combined_hotbar_and_inventory'
+        );
+      };
+
+      client.on('inventory_content', (packet) => {
+        if (isPlayerInventoryWindow(packet)) {
+          const items = packet.input || [];
+          this.inventorySlots = new Array(Math.max(36, items.length)).fill(null);
+          for (let i = 0; i < items.length; i++) {
+            this.inventorySlots[i] = items[i]?.network_id ? items[i] : null;
+          }
+        }
+      });
+
+      client.on('inventory_slot', (packet) => {
+        if (isPlayerInventoryWindow(packet)) {
+          const slot = Number(packet.slot);
+          if (slot >= 0 && slot < 64) {
+            this.inventorySlots[slot] = packet.item?.network_id ? packet.item : null;
+          }
+        }
+      });
+
+      client.on('update_block', (packet) => {
+        if (packet.position && packet.block_runtime_id != null) {
+          const key = `${packet.position.x},${packet.position.y},${packet.position.z}`;
+          this.knownBlockRuntimeIds.set(key, Number(packet.block_runtime_id));
+          if (this.knownBlockRuntimeIds.size > 4000) {
+            const firstKey = this.knownBlockRuntimeIds.keys().next().value;
+            this.knownBlockRuntimeIds.delete(firstKey);
+          }
+        }
+      });
+
+      client.on('player_hotbar', (packet) => {
+        if (packet.selected_slot != null) {
+          this.selectedHotbarSlot = Number(packet.selected_slot);
+        }
+      });
+
+      client.on('update_attributes', (packet) => {
+        if (String(packet.runtime_entity_id) !== String(this.runtimeEntityId)) return;
+        for (const attr of packet.attributes || []) {
+          if (attr.name === 'minecraft:health') {
+            const prev = this.health;
+            this.health = Number(attr.current);
+            if (prev != null && this.health < prev && this.onHealthChange) {
+              Promise.resolve(this.onHealthChange(prev, this.health)).catch(() => {});
+            }
+          }
+          if (attr.name === 'minecraft:player.hunger') this.hunger = Number(attr.current);
+        }
+      });
+
+      client.on('spawn', () => {
+        sendLoadingScreenAck();
+        this.state = 'spawned';
+        this.log(
+          `Spawned in ${this.connectedTarget} at (${this.position.x.toFixed(1)}, ${this.position.y.toFixed(1)}, ${this.position.z.toFixed(1)})`
+        );
+        this.startTickLoop();
+        done(resolve, this.getStatus());
+      });
+
+      client.on('text', (packet) => {
+        const entry = {
+          time: new Date().toISOString(),
+          type: packet.type || 'chat',
+          sender: packet.source_name || 'system',
+          message: packet.message || '',
+        };
+        if (entry.message) {
+          this.chatLog.push(entry);
+          if (this.chatLog.length > 100) this.chatLog.shift();
+          if (this.onChat && (entry.type === 'chat' || entry.type === 'whisper')) {
+            Promise.resolve(this.onChat(entry)).catch((err) =>
+              this.log(`onChat handler error: ${err?.message || err}`)
+            );
+          }
+        }
+      });
+
+      client.on('command_output', (packet) => {
+        const lines = (packet.output || []).map(
+          (o) =>
+            o.raw_message ||
+            (o.parameters?.length ? `${o.message_id} (${o.parameters.join(', ')})` : o.message_id)
+        );
+        const result = {
+          time: new Date().toISOString(),
+          successCount: packet.success_count ?? 0,
+          outputType: packet.output_type,
+          lines,
+        };
+        this.commandOutputs.push(result);
+        if (this.commandOutputs.length > 30) this.commandOutputs.shift();
+        const resolver = this.pendingCommandResolvers.shift();
+        if (resolver) resolver(result);
+      });
+
+      client.on('player_list', (packet) => {
+        const records = packet.records?.records || [];
+        if (packet.records?.type === 'add') {
+          for (const rec of records) {
+            const existing = this.playersByUuid.get(rec.uuid) || {};
+            this.playersByUuid.set(rec.uuid, {
+              ...existing,
+              uuid: rec.uuid,
+              username: rec.username,
+              xuid: rec.xbox_user_id,
+              entityId: rec.entity_unique_id ? String(rec.entity_unique_id) : existing.entityId,
+            });
+          }
+        } else if (packet.records?.type === 'remove') {
+          for (const rec of records) {
+            this.playersByUuid.delete(rec.uuid);
+          }
+        }
+      });
+
+      client.on('add_player', (packet) => {
+        const rid = String(packet.runtime_id);
+        const player = {
+          uuid: packet.uuid,
+          username: packet.username,
+          runtimeId: rid,
+          entityId: packet.unique_id != null ? String(packet.unique_id) : undefined,
+          position: packet.position
+            ? { x: toNumber(packet.position.x), y: toNumber(packet.position.y), z: toNumber(packet.position.z) }
+            : null,
+          pitch: toNumber(packet.pitch),
+          yaw: toNumber(packet.yaw),
+        };
+        this.playersByRuntimeId.set(rid, player);
+        if (packet.uuid) {
+          const existing = this.playersByUuid.get(packet.uuid) || {};
+          this.playersByUuid.set(packet.uuid, { ...existing, ...player });
+        }
+      });
+
+      client.on('add_entity', (packet) => {
+        const rid = String(packet.runtime_id);
+        this.entitiesByRuntimeId.set(rid, {
+          kind: 'entity',
+          runtimeId: rid,
+          uniqueId: String(packet.unique_id),
+          type: String(packet.entity_type || 'unknown'),
+          position: packet.position
+            ? { x: toNumber(packet.position.x), y: toNumber(packet.position.y), z: toNumber(packet.position.z) }
+            : { x: 0, y: 0, z: 0 },
+        });
+      });
+
+      client.on('add_item_entity', (packet) => {
+        const rid = String(packet.runtime_entity_id);
+        const formatted = this.formatItem(packet.item);
+        this.entitiesByRuntimeId.set(rid, {
+          kind: 'item',
+          runtimeId: rid,
+          uniqueId: String(packet.entity_id_self),
+          type: formatted ? formatted.name : 'minecraft:item',
+          count: formatted?.count ?? 1,
+          position: packet.position
+            ? { x: toNumber(packet.position.x), y: toNumber(packet.position.y), z: toNumber(packet.position.z) }
+            : { x: 0, y: 0, z: 0 },
+        });
+      });
+
+      client.on('move_entity_absolute', (packet) => {
+        const ent = this.entitiesByRuntimeId.get(String(packet.runtime_entity_id));
+        if (ent && packet.position) {
+          ent.position = {
+            x: toNumber(packet.position.x),
+            y: toNumber(packet.position.y),
+            z: toNumber(packet.position.z),
+          };
+        }
+      });
+
+      client.on('move_entity_delta', (packet) => {
+        const ent = this.entitiesByRuntimeId.get(String(packet.runtime_entity_id));
+        if (ent) {
+          if (packet.x != null) ent.position.x = toNumber(packet.x);
+          if (packet.y != null) ent.position.y = toNumber(packet.y);
+          if (packet.z != null) ent.position.z = toNumber(packet.z);
+        }
+      });
+
+      client.on('remove_entity', (packet) => {
+        const uid = String(packet.entity_id_self);
+        for (const [rid, p] of this.playersByRuntimeId.entries()) {
+          if (p.entityId === uid) this.playersByRuntimeId.delete(rid);
+        }
+        for (const [rid, e] of this.entitiesByRuntimeId.entries()) {
+          if (e.uniqueId === uid || rid === uid) this.entitiesByRuntimeId.delete(rid);
+        }
+      });
+
+      client.on('move_player', (packet) => {
+        const rid = String(packet.runtime_id);
+        if (rid === String(this.runtimeEntityId)) {
+          if (packet.position) {
+            this.position = {
+              x: toNumber(packet.position.x),
+              y: toNumber(packet.position.y),
+              z: toNumber(packet.position.z),
+            };
+          }
+          if (packet.pitch != null) this.rotation.pitch = toNumber(packet.pitch);
+          if (packet.yaw != null) this.rotation.yaw = toNumber(packet.yaw);
+          if (packet.on_ground != null) this.onGround = Boolean(packet.on_ground);
+          if (packet.mode === 'teleport') this.pendingTeleportAck = true;
+        } else {
+          const other = this.playersByRuntimeId.get(rid);
+          if (other && packet.position) {
+            other.position = {
+              x: toNumber(packet.position.x),
+              y: toNumber(packet.position.y),
+              z: toNumber(packet.position.z),
+            };
+            other.pitch = toNumber(packet.pitch);
+            other.yaw = toNumber(packet.yaw);
+            if (other.uuid && this.playersByUuid.has(other.uuid)) {
+              this.playersByUuid.get(other.uuid).position = other.position;
+            }
+          }
+        }
+      });
+
+      client.on('correct_player_move_prediction', (packet) => {
+        if (packet.position) {
+          this.position = {
+            x: toNumber(packet.position.x),
+            y: toNumber(packet.position.y),
+            z: toNumber(packet.position.z),
+          };
+        }
+        if (packet.delta) {
+          this.velocity = {
+            x: toNumber(packet.delta.x),
+            y: toNumber(packet.delta.y),
+            z: toNumber(packet.delta.z),
+          };
+        }
+        if (packet.on_ground != null) {
+          this.onGround = Boolean(packet.on_ground);
+        }
+        if (packet.tick != null) {
+          this.tickAnchor = BigInt(packet.tick);
+          this.tickAnchorMs = Date.now();
+          if (this.tickAnchor > this.tick) this.tick = this.tickAnchor;
+        }
+      });
+
+      client.on('kick', (packet) => {
+        const reason = packet?.message || JSON.stringify(packet);
+        this.lastError = `Kicked: ${reason}`;
+        this.log(this.lastError);
+        this.cleanupAfterClose();
+        done(reject, new Error(this.lastError));
+      });
+
+      client.on('error', (err) => {
+        const msg = err?.message || String(err);
+        this.lastError = msg;
+        this.log(`Client error: ${msg}`);
+        if (!settled) {
+          this.cleanupAfterClose();
+          done(reject, err instanceof Error ? err : new Error(msg));
+        }
+      });
+
+      client.on('close', () => {
+        this.log('Connection closed');
+        this.cleanupAfterClose();
+        if (!settled) {
+          done(reject, new Error(this.lastError || 'Connection closed before spawn'));
+        }
+      });
+    });
+  }
+
+  cleanupAfterClose() {
+    this.stopTickLoop();
+    this.state = 'disconnected';
+    this.client = null;
+    while (this.pendingCommandResolvers.length) {
+      const resolve = this.pendingCommandResolvers.shift();
+      resolve({ successCount: 0, lines: ['Connection closed before command output arrived'] });
+    }
+  }
+
+  async disconnect() {
+    this.stopTickLoop();
+    if (this.client) {
+      try {
+        this.client.disconnect?.('Leaving Realm');
+        this.client.close?.();
+      } catch {
+        // ignore
+      }
+    }
+    this.cleanupAfterClose();
+    return { disconnected: true };
+  }
+
+  startTickLoop() {
+    this.stopTickLoop();
+    this.tickTimer = setInterval(() => this.sendAuthInputTick(), 50);
+  }
+
+  stopTickLoop() {
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+    if (this.moveControl.walkTarget?.resolve) {
+      const r = this.moveControl.walkTarget.resolve;
+      this.moveControl.walkTarget = null;
+      r({ arrived: false, position: this.position });
+    }
+  }
+
+  sendAuthInputTick() {
+    if (!this.client || this.state !== 'spawned') return;
+
+    const now = Date.now();
+    let forward = 0;
+    let strafe = 0;
+    let sprint = false;
+
+    if (this.moveControl.walkTarget) {
+      const target = this.moveControl.walkTarget;
+      const dx = target.x - this.position.x;
+      const dz = target.z - this.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= target.stopRadius || now >= target.deadlineMs) {
+        const resolve = target.resolve;
+        this.moveControl.walkTarget = null;
+        resolve({
+          arrived: dist <= target.stopRadius,
+          distanceRemaining: Number(dist.toFixed(2)),
+          position: { ...this.position },
+        });
+      } else {
+        this.rotation.yaw = normalizeAngle((Math.atan2(-dx, dz) * 180) / Math.PI);
+        forward = 1;
+        sprint = Boolean(target.sprint);
+        const moved = target.lastPos
+          ? Math.hypot(this.position.x - target.lastPos.x, this.position.z - target.lastPos.z)
+          : 1;
+        if (moved < 0.03) target.stuckTicks = (target.stuckTicks || 0) + 1;
+        else target.stuckTicks = 0;
+        if (target.stuckTicks >= 4 && this.onGround) {
+          this.moveControl.jumpQueued = true;
+          target.stuckTicks = 0;
+        }
+        target.lastPos = { x: this.position.x, z: this.position.z };
+      }
+    } else if (this.moveControl.followPlayer) {
+      const fp = this.moveControl.followPlayer;
+      const found = this.findPlayer(fp.name);
+      if (found && found.position) {
+        const dx = found.position.x - this.position.x;
+        const dy = found.position.y - this.position.y;
+        const dz = found.position.z - this.position.z;
+        const horiz = Math.hypot(dx, dz);
+        this.rotation.yaw = normalizeAngle((Math.atan2(-dx, dz) * 180) / Math.PI);
+        this.rotation.pitch = Math.max(-90, Math.min(90, (-Math.atan2(dy, Math.max(0.001, horiz)) * 180) / Math.PI));
+        if (horiz > fp.stopRadius) {
+          forward = 1;
+          sprint = Boolean(fp.sprint) && horiz > fp.stopRadius + 2.5;
+          // Auto-jump if player is higher up or if we appear blocked on a step
+          const moved = fp.lastPos ? Math.hypot(this.position.x - fp.lastPos.x, this.position.z - fp.lastPos.z) : 1;
+          if (moved < 0.03) fp.stuckTicks = (fp.stuckTicks || 0) + 1;
+          else fp.stuckTicks = 0;
+          if ((dy > 0.35 || fp.stuckTicks >= 4) && this.onGround) {
+            this.moveControl.jumpQueued = true;
+            fp.stuckTicks = 0;
+          }
+          fp.lastPos = { x: this.position.x, z: this.position.z };
+        }
+      }
+    } else if (now < this.moveControl.moveUntilMs) {
+      forward = this.moveControl.forward;
+      strafe = this.moveControl.strafe;
+      sprint = this.moveControl.sprint;
+    }
+
+    const inputData = ['block_breaking_delay_enabled'];
+    if (this.pendingTeleportAck) {
+      inputData.push('handled_teleport');
+      this.pendingTeleportAck = false;
+    }
+    if (forward > 0) inputData.push('up');
+    if (forward < 0) inputData.push('down');
+    if (strafe > 0) inputData.push('left');
+    if (strafe < 0) inputData.push('right');
+
+    const jumping = this.moveControl.jumpQueued && this.onGround;
+    if (jumping) {
+      inputData.push('jumping', 'jump_down', 'start_jumping');
+      this.moveControl.jumpQueued = false;
+      this.velocity.y = 0.42;
+      this.onGround = false;
+    }
+
+    if (this.moveControl.sneaking) {
+      inputData.push('sneaking', 'sneak_down');
+      if (!this.moveControl.prevSneaking) inputData.push('start_sneaking');
+    } else if (this.moveControl.prevSneaking) {
+      inputData.push('stop_sneaking');
+    }
+    this.moveControl.prevSneaking = this.moveControl.sneaking;
+
+    if (sprint && forward > 0) {
+      inputData.push('sprinting', 'sprint_down');
+      if (!this.moveControl.prevSprinting) inputData.push('start_sprinting');
+    } else if (this.moveControl.prevSprinting) {
+      inputData.push('stop_sprinting');
+    }
+    this.moveControl.prevSprinting = sprint && forward > 0;
+
+    const speedPerTick = this.moveControl.sneaking ? 0.065 : sprint ? 0.28 : 0.215;
+    const yawRad = (this.rotation.yaw * Math.PI) / 180;
+    const sinY = Math.sin(yawRad);
+    const cosY = Math.cos(yawRad);
+    const localX = strafe;
+    const localZ = forward;
+    const mag = Math.hypot(localX, localZ) || 1;
+    const normStrafe = localX / mag;
+    const normForward = localZ / mag;
+
+    const dx = localX || localZ ? (-sinY * normForward + cosY * normStrafe) * speedPerTick : 0;
+    const dz = localX || localZ ? (cosY * normForward + sinY * normStrafe) * speedPerTick : 0;
+    if (!this.onGround && !jumping) {
+      this.velocity.y = Math.max(-3.92, (this.velocity.y - 0.08) * 0.98);
+    } else if (this.onGround) {
+      this.velocity.y = 0;
+    }
+    const dy = this.velocity.y;
+
+    this.position.x += dx;
+    this.position.y += dy;
+    this.position.z += dz;
+
+    const pitchRad = (this.rotation.pitch * Math.PI) / 180;
+    const camX = -Math.sin(yawRad) * Math.cos(pitchRad);
+    const camY = -Math.sin(pitchRad);
+    const camZ = Math.cos(yawRad) * Math.cos(pitchRad);
+
+    const pending = this.pendingTickActions.shift();
+    if (pending?.extraInputFlags) {
+      for (const flag of pending.extraInputFlags) inputData.push(flag);
+    }
+
+    const estimatedTick = this.tickAnchor + BigInt(Math.round((now - this.tickAnchorMs) / 50));
+    this.tick = estimatedTick > this.tick ? estimatedTick : this.tick + 1n;
+
+    try {
+      this.client.queue('player_auth_input', {
+        pitch: this.rotation.pitch,
+        yaw: this.rotation.yaw,
+        position: { x: this.position.x, y: this.position.y, z: this.position.z },
+        move_vector: { x: strafe, z: forward },
+        head_yaw: this.rotation.yaw,
+        input_data: inputData,
+        input_mode: 'mouse',
+        play_mode: 'normal',
+        interaction_model: 'crosshair',
+        interact_rotation: { x: this.rotation.pitch, z: this.rotation.yaw },
+        tick: this.tick,
+        delta: { x: dx, y: dy, z: dz },
+        transaction: pending?.transaction ?? undefined,
+        item_stack_request: undefined,
+        block_action: pending?.block_action ?? undefined,
+        vehicle_rotation: undefined,
+        predicted_vehicle: undefined,
+        analogue_move_vector: { x: strafe, z: forward },
+        camera_orientation: { x: camX, y: camY, z: camZ },
+        raw_move_vector: { x: strafe, z: forward },
+      });
+    } catch (err) {
+      this.log(`player_auth_input send error: ${err?.message || err}`);
+    }
+  }
+
+  ensureSpawned() {
+    if (!this.client || this.state !== 'spawned') {
+      throw new Error(`Bot is not connected to a Realm (current state: ${this.state}). Call minecraft_connect first.`);
+    }
+  }
+
+  getInventory() {
+    this.ensureSpawned();
+    const hotbar = [];
+    const backpack = [];
+    for (let i = 0; i < this.inventorySlots.length; i++) {
+      const formatted = this.formatItem(this.inventorySlots[i]);
+      if (!formatted) continue;
+      const entry = { slot: i, ...formatted };
+      if (i < 9) hotbar.push(entry);
+      else backpack.push(entry);
+    }
+    const held = this.formatItem(this.inventorySlots[this.selectedHotbarSlot]);
+    return {
+      selectedHotbarSlot: this.selectedHotbarSlot,
+      heldItem: held,
+      hotbar,
+      backpack,
+      totalNonEmptySlots: hotbar.length + backpack.length,
+    };
+  }
+
+  selectHotbarSlot(slot) {
+    this.ensureSpawned();
+    const s = Math.max(0, Math.min(8, Number(slot)));
+    this.selectedHotbarSlot = s;
+    const item = this.inventorySlots[s] || EMPTY_ITEM;
+    this.client.queue('mob_equipment', {
+      runtime_entity_id: this.runtimeEntityId,
+      item,
+      slot: s,
+      selected_slot: s,
+      window_id: 'inventory',
+    });
+    return {
+      selectedHotbarSlot: s,
+      heldItem: this.formatItem(item),
+    };
+  }
+
+  async placeBlock({ x, y, z, face = 'up', slot }) {
+    this.ensureSpawned();
+    const bx = Math.floor(x);
+    const by = Math.floor(y);
+    const bz = Math.floor(z);
+    const faceId = typeof face === 'number' ? face : (FACE_MAP[String(face).toLowerCase()] ?? 1);
+    const dir = FACE_VECTORS[faceId] || FACE_VECTORS[1];
+    const resultPos = { x: bx + dir.x, y: by + dir.y, z: bz + dir.z };
+
+    if (this.rules) {
+      // Enforce safety rules on BOTH the clicked reference block and the resulting placed block
+      this.rules.assertCanModifyBlock(resultPos, 'place');
+    }
+    if (slot != null) {
+      this.selectHotbarSlot(slot);
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    this.lookAt({ x: bx + 0.5, y: by + 0.5, z: bz + 0.5 });
+
+    const heldRaw = this.inventorySlots[this.selectedHotbarSlot] || EMPTY_ITEM;
+    const bp = { x: bx, y: by, z: bz };
+    const bpKey = `${bx},${by},${bz}`;
+    const clickPos = {
+      x: 0.5 + dir.x * 0.5,
+      y: 0.5 + dir.y * 0.5,
+      z: 0.5 + dir.z * 0.5,
+    };
+
+    const sendPlaceAttempt = async (refRuntimeId) => {
+      this.client.queue('player_action', {
+        runtime_entity_id: this.runtimeEntityId,
+        action: 'start_item_use_on',
+        position: bp,
+        result_position: resultPos,
+        face: faceId,
+      });
+
+      this.client.queue('inventory_transaction', {
+        transaction: {
+          legacy: { legacy_request_id: 0 },
+          transaction_type: 'item_use',
+          actions: [],
+          transaction_data: {
+            action_type: 'click_block',
+            trigger_type: 'player_input',
+            block_position: bp,
+            face: faceId,
+            hotbar_slot: this.selectedHotbarSlot,
+            hand: 'main_hand',
+            held_item: this.inventorySlots[this.selectedHotbarSlot] || heldRaw,
+            player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+            click_pos: clickPos,
+            block_runtime_id: refRuntimeId,
+            client_prediction: 'success',
+            client_cooldown_state: 'off',
+          },
+        },
+      });
+
+      this.swingArm('main_hand');
+      await new Promise((r) => setTimeout(r, 150));
+
+      this.client.queue('player_action', {
+        runtime_entity_id: this.runtimeEntityId,
+        action: 'stop_item_use_on',
+        position: resultPos,
+        result_position: { x: 0, y: 0, z: 0 },
+        face: 0,
+      });
+      await new Promise((r) => setTimeout(r, 140));
+    };
+
+    const countBefore = this.inventorySlots[this.selectedHotbarSlot]?.count ?? 0;
+    let refRuntimeId = this.knownBlockRuntimeIds.get(bpKey) ?? 0;
+
+    // If we don't know the clicked block's runtime_id yet, probe once so the server replies with update_block
+    await sendPlaceAttempt(refRuntimeId);
+    const countAfterFirst = this.inventorySlots[this.selectedHotbarSlot]?.count ?? 0;
+
+    if (countAfterFirst === countBefore && countBefore > 0) {
+      const discovered = this.knownBlockRuntimeIds.get(bpKey);
+      if (discovered != null && discovered !== refRuntimeId) {
+        refRuntimeId = discovered;
+        await sendPlaceAttempt(refRuntimeId);
+      }
+    }
+
+    const countFinal = this.inventorySlots[this.selectedHotbarSlot]?.count ?? 0;
+    return {
+      placed: countFinal < countBefore,
+      placedAgainst: bp,
+      placedAt: resultPos,
+      face,
+      refBlockRuntimeId: refRuntimeId,
+      heldItem: this.formatItem(this.inventorySlots[this.selectedHotbarSlot]),
+    };
+  }
+
+  async digBlock({ x, y, z, face = 'up', durationMs = 1200 }) {
+    this.ensureSpawned();
+    const bx = Math.floor(x);
+    const by = Math.floor(y);
+    const bz = Math.floor(z);
+    if (this.rules) {
+      this.rules.assertCanModifyBlock({ x: bx, y: by, z: bz }, 'dig');
+    }
+    const faceId = typeof face === 'number' ? face : (FACE_MAP[String(face).toLowerCase()] ?? 1);
+    const clampedMs = Math.max(150, Math.min(8000, durationMs));
+    this.lookAt({ x: bx + 0.5, y: by + 0.5, z: bz + 0.5 });
+
+    const pos = { x: bx, y: by, z: bz };
+    this.pendingTickActions.push({
+      extraInputFlags: ['block_action'],
+      block_action: [{ action: 'start_break', position: pos, face: faceId }],
+    });
+    this.swingArm('main_hand');
+
+    const steps = Math.max(1, Math.floor(clampedMs / 150));
+    for (let i = 0; i < steps; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      this.pendingTickActions.push({
+        extraInputFlags: ['block_action'],
+        block_action: [{ action: 'crack_break', position: pos, face: faceId }],
+      });
+      if (i % 2 === 0) this.swingArm('main_hand');
+    }
+
+    const heldRaw = this.inventorySlots[this.selectedHotbarSlot] || EMPTY_ITEM;
+    this.pendingTickActions.push({
+      extraInputFlags: ['block_action', 'item_interact'],
+      block_action: [
+        { action: 'stop_break', position: pos, face: faceId },
+        { action: 'predict_break', position: pos, face: faceId },
+      ],
+      transaction: {
+        legacy: { legacy_request_id: 0 },
+        actions: [],
+        data: {
+          action_type: 'break_block',
+          trigger_type: 'player_input',
+          block_position: pos,
+          face: faceId,
+          hotbar_slot: this.selectedHotbarSlot,
+          hand: 'main_hand',
+          held_item: heldRaw,
+          player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+          click_pos: { x: 0.5, y: 0.5, z: 0.5 },
+          block_runtime_id: 0,
+          client_prediction: 'success',
+          client_cooldown_state: 'off',
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    return {
+      dug: pos,
+      durationMs: clampedMs,
+      position: { ...this.position },
+    };
+  }
+
+  getNearby({ maxDistance = 32 } = {}) {
+    this.ensureSpawned();
+    const limit = Math.max(1, Math.min(128, maxDistance));
+    const items = [];
+    const entities = [];
+    for (const e of this.entitiesByRuntimeId.values()) {
+      const d = dist3(this.position, e.position);
+      if (d > limit) continue;
+      const entry = {
+        runtimeId: e.runtimeId,
+        type: e.type,
+        count: e.count,
+        distance: Number(d.toFixed(1)),
+        position: {
+          x: Number(e.position.x.toFixed(1)),
+          y: Number(e.position.y.toFixed(1)),
+          z: Number(e.position.z.toFixed(1)),
+        },
+      };
+      if (e.kind === 'item') items.push(entry);
+      else entities.push(entry);
+    }
+    items.sort((a, b) => a.distance - b.distance);
+    entities.sort((a, b) => a.distance - b.distance);
+
+    const players = Array.from(this.playersByRuntimeId.values())
+      .filter((p) => p.position)
+      .map((p) => ({
+        username: p.username,
+        distance: Number(dist3(this.position, p.position).toFixed(1)),
+        position: {
+          x: Number(p.position.x.toFixed(1)),
+          y: Number(p.position.y.toFixed(1)),
+          z: Number(p.position.z.toFixed(1)),
+        },
+      }))
+      .sort((a, b) => a.distance - b.distance);
+
+    return {
+      botPosition: {
+        x: Number(this.position.x.toFixed(1)),
+        y: Number(this.position.y.toFixed(1)),
+        z: Number(this.position.z.toFixed(1)),
+      },
+      players,
+      droppedItems: items.slice(0, 25),
+      entities: entities.slice(0, 25),
+    };
+  }
+
+  async collectNearbyItems({ maxDistance = 12, maxItems = 5 } = {}) {
+    this.ensureSpawned();
+    const nearby = this.getNearby({ maxDistance }).droppedItems.slice(0, maxItems);
+    if (!nearby.length) {
+      return { collected: 0, message: `No dropped items found within ${maxDistance} blocks.` };
+    }
+    const visited = [];
+    for (const item of nearby) {
+      const res = await this.walkTo({
+        x: item.position.x,
+        z: item.position.z,
+        stopRadius: 0.8,
+        maxDurationMs: 4000,
+      });
+      visited.push({ item: item.type, count: item.count, arrived: res.arrived });
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return {
+      attempted: visited,
+      inventoryAfter: this.getInventory(),
+    };
+  }
+
+  sendChat(message) {
+    this.ensureSpawned();
+    this.client.queue('text', {
+      needs_translation: false,
+      category: 'authored',
+      type: 'chat',
+      source_name: this.profile?.name || this.client.username || this.configuredUsername,
+      message: String(message),
+      xuid: String(this.profile?.xuid ?? ''),
+      platform_chat_id: '',
+      has_filtered_message: false,
+    });
+    return { sent: true, message: String(message) };
+  }
+
+  readChat(limit = 20) {
+    return this.chatLog.slice(-Math.max(1, Math.min(100, limit)));
+  }
+
+  async runCommand(command, timeoutMs = 4000) {
+    this.ensureSpawned();
+    const formatted = command.startsWith('/') ? command : `/${command}`;
+    const resultPromise = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        const idx = this.pendingCommandResolvers.indexOf(onResult);
+        if (idx >= 0) this.pendingCommandResolvers.splice(idx, 1);
+        resolve({
+          timedOut: true,
+          lines: [],
+          note: 'Command sent, but no command_output packet arrived (bot may lack Operator permissions or cheats may be off on this Realm).',
+        });
+      }, timeoutMs);
+      const onResult = (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      };
+      this.pendingCommandResolvers.push(onResult);
+    });
+
+    this.client.queue('command_request', {
+      command: formatted,
+      origin: {
+        type: 'player',
+        uuid: this.profile?.uuid || randomUUID(),
+        request_id: '',
+        player_entity_id: 0n,
+      },
+      internal: false,
+      version: 'latest',
+    });
+
+    const output = await resultPromise;
+    return { command: formatted, ...output };
+  }
+
+  lookAt({ x, y, z, player }) {
+    this.ensureSpawned();
+    let tx = x;
+    let ty = y;
+    let tz = z;
+    if (player) {
+      const found = this.findPlayer(player);
+      if (!found || !found.position) {
+        throw new Error(`Player "${player}" not found nearby (in render distance).`);
+      }
+      tx = found.position.x;
+      ty = found.position.y;
+      tz = found.position.z;
+    }
+    const dx = tx - this.position.x;
+    const dy = ty - this.position.y;
+    const dz = tz - this.position.z;
+    const horiz = Math.hypot(dx, dz) || 0.0001;
+    this.rotation.yaw = normalizeAngle((Math.atan2(-dx, dz) * 180) / Math.PI);
+    this.rotation.pitch = Math.max(-90, Math.min(90, (-Math.atan2(dy, horiz) * 180) / Math.PI));
+    return {
+      lookingAt: { x: tx, y: ty, z: tz },
+      yaw: Number(this.rotation.yaw.toFixed(1)),
+      pitch: Number(this.rotation.pitch.toFixed(1)),
+    };
+  }
+
+  async move({ direction = 'forward', durationMs = 1000, sprint = false, jump = false }) {
+    this.ensureSpawned();
+    const clampedMs = Math.max(100, Math.min(10000, durationMs));
+    let forward = 0;
+    let strafe = 0;
+    switch (direction) {
+      case 'forward': forward = 1; break;
+      case 'backward': forward = -1; break;
+      case 'left': strafe = 1; break;
+      case 'right': strafe = -1; break;
+      default: throw new Error(`Unknown direction: ${direction}`);
+    }
+    this.moveControl.walkTarget = null;
+    this.moveControl.followPlayer = null;
+    this.moveControl.forward = forward;
+    this.moveControl.strafe = strafe;
+    this.moveControl.sprint = Boolean(sprint);
+    this.moveControl.moveUntilMs = Date.now() + clampedMs;
+    if (jump) {
+      this.moveControl.jumpQueued = true;
+    }
+    await new Promise((r) => setTimeout(r, clampedMs + 60));
+    return { moved: direction, durationMs: clampedMs, position: { ...this.position } };
+  }
+
+  async walkTo({ x, z, player, stopRadius = 2, sprint = false, maxDurationMs = 8000 }) {
+    this.ensureSpawned();
+    let tx = x;
+    let tz = z;
+    if (player) {
+      const found = this.findPlayer(player);
+      if (!found || !found.position) {
+        throw new Error(`Player "${player}" not found nearby (in render distance).`);
+      }
+      tx = found.position.x;
+      tz = found.position.z;
+    }
+    if (tx == null || tz == null) {
+      throw new Error('Provide either { x, z } coordinates or a nearby player name.');
+    }
+    const clampedMs = Math.max(500, Math.min(20000, maxDurationMs));
+    return new Promise((resolve) => {
+      this.moveControl.walkTarget = {
+        x: tx,
+        z: tz,
+        stopRadius: Math.max(0.5, stopRadius),
+        sprint: Boolean(sprint),
+        deadlineMs: Date.now() + clampedMs,
+        resolve,
+      };
+    });
+  }
+
+  followPlayer({ player, stop = false, stopRadius = 2.2, sprint = false } = {}) {
+    this.ensureSpawned();
+    if (stop || !player) {
+      this.moveControl.followPlayer = null;
+      return { following: null };
+    }
+    this.moveControl.walkTarget = null;
+    this.moveControl.followPlayer = {
+      name: String(player),
+      stopRadius: Math.max(1.2, stopRadius),
+      sprint: Boolean(sprint),
+      lastPos: null,
+      stuckTicks: 0,
+    };
+    return {
+      following: String(player),
+      stopRadius: this.moveControl.followPlayer.stopRadius,
+      sprint: this.moveControl.followPlayer.sprint,
+    };
+  }
+
+  jump() {
+    this.ensureSpawned();
+    this.moveControl.jumpQueued = true;
+    return { jumped: true };
+  }
+
+  setSneaking(enabled) {
+    this.ensureSpawned();
+    this.moveControl.sneaking = Boolean(enabled);
+    return { sneaking: this.moveControl.sneaking };
+  }
+
+  swingArm(hand = 'main_hand') {
+    this.ensureSpawned();
+    this.client.queue('animate', {
+      action_id: 'swing_arm',
+      runtime_entity_id: this.runtimeEntityId,
+      data: 0,
+      has_swing_source: false,
+      hand: hand === 'off_hand' ? 'off_hand' : 'main_hand',
+    });
+    return { swung: true, hand };
+  }
+
+  equipBest(category = 'sword') {
+    this.ensureSpawned();
+    const inv = this.getInventory();
+    const tiers = {
+      sword: ['netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword', 'golden_sword'],
+      axe: ['netherite_axe', 'diamond_axe', 'iron_axe', 'stone_axe', 'wooden_axe', 'golden_axe'],
+      pickaxe: ['netherite_pickaxe', 'diamond_pickaxe', 'iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe'],
+      shovel: ['netherite_shovel', 'diamond_shovel', 'iron_shovel', 'stone_shovel', 'wooden_shovel'],
+      hoe: ['netherite_hoe', 'diamond_hoe', 'iron_hoe', 'stone_hoe', 'wooden_hoe'],
+      map: ['filled_map', 'empty_map'],
+    };
+    const key = String(category || 'sword').toLowerCase();
+    let match = null;
+    if (tiers[key]) {
+      for (const name of tiers[key]) {
+        match = inv.hotbar.find((i) => i.name.endsWith(`:${name}`));
+        if (match) break;
+      }
+    } else if (key === 'blocks' || key === 'block') {
+      match = inv.hotbar.find(
+        (i) => i.blockRuntimeId > 0 || /stone_bricks|cobblestone|planks|log|dirt|stone/.test(i.name)
+      );
+    } else {
+      match = inv.hotbar.find((i) => i.name.toLowerCase().includes(key));
+    }
+    if (!match) {
+      return { equipped: false, category: key, note: `No matching "${key}" item found in hotbar slots 0-8.` };
+    }
+    const res = this.selectHotbarSlot(match.slot);
+    return { equipped: true, category: key, ...res };
+  }
+
+  attackEntity(entityOrRuntimeId) {
+    this.ensureSpawned();
+    const rid = typeof entityOrRuntimeId === 'object' ? entityOrRuntimeId.runtimeId : String(entityOrRuntimeId);
+    const ent = this.entitiesByRuntimeId.get(String(rid));
+    if (!ent) {
+      return { attacked: false, reason: `Entity ${rid} not found nearby.` };
+    }
+    const d = dist3(this.position, ent.position);
+    if (d > 4.8) {
+      return { attacked: false, distance: Number(d.toFixed(1)), reason: 'Target out of melee reach (>4.8 blocks).' };
+    }
+    this.lookAt({ x: ent.position.x, y: ent.position.y + 0.9, z: ent.position.z });
+    const heldRaw = this.inventorySlots[this.selectedHotbarSlot] || EMPTY_ITEM;
+    this.client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 },
+        transaction_type: 'item_use_on_entity',
+        actions: [],
+        transaction_data: {
+          entity_runtime_id: BigInt(ent.runtimeId),
+          action_type: 'attack',
+          hotbar_slot: this.selectedHotbarSlot,
+          hand: 'main_hand',
+          held_item: heldRaw,
+          player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+          click_pos: { x: ent.position.x, y: ent.position.y + 0.9, z: ent.position.z },
+        },
+      },
+    });
+    this.swingArm('main_hand');
+    return { attacked: true, target: ent.type, distance: Number(d.toFixed(1)) };
+  }
+
+  async crouchDance(cycles = 4) {
+    this.ensureSpawned();
+    const count = Math.max(1, Math.min(8, cycles));
+    for (let i = 0; i < count; i++) {
+      this.setSneaking(true);
+      this.swingArm('main_hand');
+      await new Promise((r) => setTimeout(r, 220));
+      this.setSneaking(false);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return { danced: true, cycles: count };
+  }
+
+  async spinJump() {
+    this.ensureSpawned();
+    this.jump();
+    for (let i = 0; i < 6; i++) {
+      this.rotation.yaw = normalizeAngle(this.rotation.yaw + 60);
+      await new Promise((r) => setTimeout(r, 90));
+    }
+    this.swingArm('main_hand');
+    return { spun: true };
+  }
+
+  findPlayer(name) {
+    const needle = String(name).toLowerCase();
+    for (const p of this.playersByRuntimeId.values()) {
+      if (p.username?.toLowerCase() === needle || p.username?.toLowerCase().includes(needle)) {
+        return p;
+      }
+    }
+    for (const p of this.playersByUuid.values()) {
+      if (p.username?.toLowerCase() === needle || p.username?.toLowerCase().includes(needle)) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  getStatus() {
+    const players = Array.from(this.playersByUuid.values()).map((p) => ({
+      username: p.username,
+      position: p.position
+        ? {
+            x: Number(p.position.x.toFixed(1)),
+            y: Number(p.position.y.toFixed(1)),
+            z: Number(p.position.z.toFixed(1)),
+          }
+        : null,
+    }));
+
+    return {
+      state: this.state,
+      target: this.connectedTarget,
+      gamertag: this.profile?.name || this.configuredUsername,
+      gamemode: this.gamemode === 'fallback' ? this.worldGamemode : this.gamemode,
+      dimension: this.dimension,
+      health: this.health,
+      hunger: this.hunger,
+      position: {
+        x: Number(this.position.x.toFixed(2)),
+        y: Number(this.position.y.toFixed(2)),
+        z: Number(this.position.z.toFixed(2)),
+      },
+      rotation: {
+        yaw: Number(this.rotation.yaw.toFixed(1)),
+        pitch: Number(this.rotation.pitch.toFixed(1)),
+      },
+      sneaking: this.moveControl.sneaking,
+      following: this.moveControl.followPlayer?.name ?? null,
+      selectedHotbarSlot: this.selectedHotbarSlot,
+      heldItem: this.formatItem(this.inventorySlots[this.selectedHotbarSlot]),
+      players,
+      insideProtectedZone: this.rules?.checkProtected(this.position)?.name ?? null,
+      insideApprovedBuildZone: this.rules?.checkApprovedBuild(this.position)?.name ?? null,
+      nearbyEntityCount: this.entitiesByRuntimeId.size,
+      recentChatCount: this.chatLog.length,
+      lastError: this.lastError,
+      lastMsaPrompt: this.lastMsaPrompt,
+    };
+  }
+}

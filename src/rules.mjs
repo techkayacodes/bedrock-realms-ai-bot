@@ -1,0 +1,199 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_RULES_PATH = path.resolve(__dirname, '..', 'world-rules.json');
+
+export const DEFAULT_WORLD_RULES = {
+  realmName: process.env.MINECRAFT_REALM_NAME || 'MyBedrockRealm',
+  ownerGamertag: process.env.OWNER_GAMERTAG || 'Player1',
+  strictBuildZoneOnly: true,
+  neverBreakExistingStructures: true,
+  minWildWoodBufferBlocks: 25,
+  allowedBuilds: [
+    'brictora_autofarm',
+    'brictora_autofarm_tier2',
+    'sugarcane_autofarm',
+    'survival_outpost',
+    'watch_post',
+    'campfire_lounge',
+    'mini_storage_barn',
+    'animal_pen',
+    'bridge_span',
+    'beacon_monument',
+  ],
+  protectedZones: [],
+  approvedBuildZones: [],
+};
+
+function pointInBox(pos, box) {
+  return (
+    pos.x >= box.min.x && pos.x <= box.max.x &&
+    pos.y >= box.min.y && pos.y <= box.max.y &&
+    pos.z >= box.min.z && pos.z <= box.max.z
+  );
+}
+
+export class WorldRules {
+  constructor(filePath = DEFAULT_RULES_PATH) {
+    this.filePath = filePath;
+    this.data = this.load();
+  }
+
+  load() {
+    try {
+      if (fs.existsSync(this.filePath)) {
+        const raw = fs.readFileSync(this.filePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        return {
+          ...DEFAULT_WORLD_RULES,
+          ...parsed,
+          protectedZones: Array.isArray(parsed.protectedZones)
+            ? parsed.protectedZones
+            : DEFAULT_WORLD_RULES.protectedZones,
+          approvedBuildZones: Array.isArray(parsed.approvedBuildZones)
+            ? parsed.approvedBuildZones
+            : [],
+        };
+      }
+    } catch (err) {
+      console.error(`[world-rules] Failed to load ${this.filePath}, using defaults:`, err?.message || err);
+    }
+    const fresh = structuredClone(DEFAULT_WORLD_RULES);
+    this.save(fresh);
+    return fresh;
+  }
+
+  save(data = this.data) {
+    this.data = data;
+    fs.writeFileSync(this.filePath, JSON.stringify(this.data, null, 2) + '\n', 'utf8');
+    return this.data;
+  }
+
+  getSummary() {
+    return this.data;
+  }
+
+  addProtectedZone({ name, center, radius = 25, minY = 0, maxY = 256, description = '' }) {
+    const zone = {
+      name: String(name || 'ProtectedArea'),
+      description: description || `Protected area around (${Math.round(center.x)}, ${Math.round(center.y)}, ${Math.round(center.z)}) r=${radius}`,
+      min: {
+        x: Math.floor(center.x - radius),
+        y: Math.floor(minY),
+        z: Math.floor(center.z - radius),
+      },
+      max: {
+        x: Math.ceil(center.x + radius),
+        y: Math.ceil(maxY),
+        z: Math.ceil(center.z + radius),
+      },
+    };
+    this.data.protectedZones = this.data.protectedZones.filter(
+      (z) => z.name.toLowerCase() !== zone.name.toLowerCase()
+    );
+    this.data.protectedZones.push(zone);
+    this.save();
+    return zone;
+  }
+
+  addBuildZone({ name, center, radius = 20, minY, maxY, description = '' }) {
+    const cy = Math.floor(center.y);
+    const zone = {
+      name: String(name || 'BigTowerPlains'),
+      description: description || `Approved empty plains build zone around (${Math.round(center.x)}, ${cy}, ${Math.round(center.z)}) r=${radius}`,
+      min: {
+        x: Math.floor(center.x - radius),
+        y: minY != null ? Math.floor(minY) : cy - 4,
+        z: Math.floor(center.z - radius),
+      },
+      max: {
+        x: Math.ceil(center.x + radius),
+        y: maxY != null ? Math.ceil(maxY) : cy + 25,
+        z: Math.ceil(center.z + radius),
+      },
+    };
+
+    // Refuse overlapping a protected zone
+    const overlap = this.data.protectedZones.find((pz) =>
+      zone.min.x <= pz.max.x && zone.max.x >= pz.min.x &&
+      zone.min.z <= pz.max.z && zone.max.z >= pz.min.z
+    );
+    if (overlap) {
+      throw new Error(
+        `Build zone "${zone.name}" overlaps protected zone "${overlap.name}" (X:${overlap.min.x}..${overlap.max.x}, Z:${overlap.min.z}..${overlap.max.z}). Move further into open plains first!`
+      );
+    }
+
+    this.data.approvedBuildZones = this.data.approvedBuildZones.filter(
+      (z) => z.name.toLowerCase() !== zone.name.toLowerCase()
+    );
+    this.data.approvedBuildZones.push(zone);
+    this.save();
+    return zone;
+  }
+
+  checkProtected(pos, extraBuffer = 0) {
+    for (const zone of this.data.protectedZones) {
+      if (
+        pos.x >= zone.min.x - extraBuffer && pos.x <= zone.max.x + extraBuffer &&
+        pos.y >= zone.min.y - extraBuffer && pos.y <= zone.max.y + extraBuffer &&
+        pos.z >= zone.min.z - extraBuffer && pos.z <= zone.max.z + extraBuffer
+      ) {
+        return zone;
+      }
+    }
+    return null;
+  }
+
+  isSafeForWildWoodHarvest(pos) {
+    const buffer = Number(this.data.minWildWoodBufferBlocks ?? 25);
+    const tooClose = this.checkProtected(pos, buffer);
+    return {
+      safe: !tooClose,
+      reason: tooClose
+        ? `Too close to protected zone "${tooClose.name}" (must be at least ${buffer} blocks beyond "${tooClose.name}" so Steve never chops trees or wood near existing builds!)`
+        : 'Safe wilderness distance from all protected structures',
+    };
+  }
+
+  checkApprovedBuild(pos) {
+    for (const zone of this.data.approvedBuildZones) {
+      if (pointInBox(pos, zone)) return zone;
+    }
+    return null;
+  }
+
+  /**
+   * Hard safety check invoked before EVERY place_block or dig_block call.
+   * Throws an error if forbidden so neither MCP nor the AI brain can grief Homebase.
+   */
+  assertCanModifyBlock(pos, action = 'place') {
+    const p = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) };
+    const protectedHit = this.checkProtected(p);
+    if (protectedHit) {
+      throw new Error(
+        `BLOCKED BY SAFETY RULE: Cannot ${action} block at (${p.x}, ${p.y}, ${p.z}) — inside protected zone "${protectedHit.name}"! Steve never modifies existing Realm structures.`
+      );
+    }
+    if (action === 'dig') {
+      const wildCheck = this.isSafeForWildWoodHarvest(p);
+      if (!wildCheck.safe) {
+        throw new Error(`BLOCKED BY SAFETY RULE: ${wildCheck.reason}`);
+      }
+    }
+    if (this.data.strictBuildZoneOnly && action === 'place') {
+      const approved = this.checkApprovedBuild(p);
+      if (!approved) {
+        const list = this.data.approvedBuildZones.length
+          ? this.data.approvedBuildZones.map((z) => `${z.name} (X:${z.min.x}..${z.max.x}, Z:${z.min.z}..${z.max.z})`).join('; ')
+          : 'none set yet';
+        throw new Error(
+          `BLOCKED BY SAFETY RULE: Cannot place block at (${p.x}, ${p.y}, ${p.z}) — outside approved empty-plains build zones (${list}). Walk Steve to the empty plains near the Big Tower and type "!buildzone BigTowerPlains 20" in chat first!`
+        );
+      }
+    }
+    return { allowed: true, position: p };
+  }
+}

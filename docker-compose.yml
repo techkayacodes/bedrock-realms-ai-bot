@@ -1,0 +1,10 @@
+services:
+  bedrock-ai-bot:
+    build: .
+    container_name: bedrock-ai-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./auth-cache:/app/auth-cache
+      - ./world-rules.json:/app/world-rules.json

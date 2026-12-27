@@ -1,0 +1,193 @@
+# Bedrock Realms AI Companion & MCP Server
+
+Give an AI its **own Xbox Live / Minecraft: Bedrock Edition account** and let it join your live **Minecraft Bedrock Realm** — chatting like a real gamer buddy, following you around, guarding against mobs with a sword, scooping up loot, running co-op quests, and placing real blocks from build blueprints **24/7 in the cloud for \$0/month** (or controlled directly via **MCP** in Google Antigravity / Claude Desktop).
+
+> Built on PrismarineJS's `bedrock-protocol` (Bedrock `1.26.70`, NetherNet WebRTC + RakNet, Xbox Live OAuth), `@modelcontextprotocol/sdk`, and **Gemini (`gemini-3.5-flash-lite`)** — with **hard-coded anti-grief Protected Zones** so your AI teammate never destroys your base.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U["You in Minecraft Bedrock Realm"] <-->|Live Chat, Movement, Combat, Block Placement| R["Mojang Bedrock Realm (1.26.70 NetherNet)"]
+    R <-->|bedrock-protocol + Xbox Live OAuth| B["BedrockRealmBot (src/bot.mjs)"]
+    B <-->|Protected Zones & Wild-Wood Buffer| S["WorldRules (src/rules.mjs)"]
+    B <-->|10 Modes, 10 Blueprints, 8 Quests, Quips| AI["Autonomous Gamer Brain (src/brain.mjs)"]
+    AI <-->|Gemini 3.5 Flash-Lite / Ollama| LLM["Gemini API or Local Ollama"]
+    MCP["Antigravity / Claude MCP Client"] -.->|Option A: Local Stdio MCP (30 tools)| B
+    CLOUD["Oracle Cloud Always Free VM + Docker + Tailscale"] -.->|Option B: 24/7 Cloud Daemon (src/daemon.mjs)| B
+```
+
+---
+
+## Features (v3.0.0)
+
+### 10 Autonomous Behavior Modes
+Switch modes right inside Minecraft chat (`!mode <name>`), in plain English (*"yo switch to guard mode"*), or via MCP (`minecraft_set_mode`):
+
+| Mode | In-Game Command | What the Bot Does |
+| :--- | :--- | :--- |
+| **`casual`** *(default)* | `!mode casual` | **Free-will AI mode** — decides on its own when to roam, follow, scout, collect loot, guard, pitch blueprints/quests, and drop gamer banter |
+| **`follow`** | `!mode follow` | Continuously tracks and follows you with auto-jump up hills and stairs |
+| **`freeroam`** | `!mode freeroam` | Explores nearby terrain on its own (24-block safety leash so it never gets lost) |
+| **`collect`** | `!mode collect` | Loot goblin mode — scans 22 blocks for dropped items, sprints over to scoop them up, and tracks survival tool goals |
+| **`build`** | `!mode build` | Builds the selected blueprint **block-by-block** strictly inside Approved Build Zones using real Bedrock `1.26.x` `inventory_transaction` block placement |
+| **`guard`** | `!mode guard` | Bodyguard mode — equips best sword, calls out nearby zombies/skeletons/creepers, backs off from creepers, and melee-attacks hostiles in reach |
+| **`party`** | `!mode party` | Celebration mode — crouch-spam dancing, 360° spin-jumps, waving, and hype quips |
+| **`scout`** | `!mode scout` | Wide 40-block recon — explores and reports coordinates of hostiles, animals, villagers, and landmarks |
+| **`quest`** | `!mode quest` | Runs the active co-op adventure with you |
+| **`afk`** | `!mode afk` | Parks safely, crouches, and stays quiet until spoken to |
+
+### 10 Real Buildable Blueprints (`!blueprint` / `!buildhere <name>`)
+Inspired by [Brictora](https://brictora.build/build/autofarm) and classic survival builds — **every block placement is checked against your Protected Zones & Approved Build Zones**:
+* `brictora_autofarm` — 9×5 water-flush AutoFarm retaining walls & corner trim with open eastern flush outlet
+* `brictora_autofarm_tier2` — Elevated Tier-2 waterfall crop terrace
+* `sugarcane_autofarm` — Compact observer + piston auto sugar cane farm housing
+* `survival_outpost` — Cozy 5×5 stone & wood survival shack with doorway
+* `watch_post` — 3×3 lookout guard tower
+* `campfire_lounge` — 5×5 open-air squad seating ring & corner torch pedestals
+* `mini_storage_barn` — 7×5 cobble & spruce warehouse shell for double chests
+* `animal_pen` — 7×7 fenced pasture pen with corner posts
+* `bridge_span` — 9×3 cobblestone & spruce railing bridge deck
+* `beacon_monument` — 5×5 stepped pyramid landmark / squad pedestal
+
+### 8 Interactive Co-Op Quests (`!quest list` / `!quest start <id>` / `!quest random`)
+`autofarm` · `full_gear` · `mob_patrol` · `loot_goblin` · `plains_outpost` · `wild_lumber` · `animal_ranch` · `dance_party`
+
+### Hard-Coded Anti-Grief Safety Guardrails (`world-rules.json`)
+* **Protected Zones (`!protect Homebase 30`):** Code-level block on `digBlock` and `placeBlock` — even if an AI prompt asks to break a block in your base, the bot code refuses.
+* **Wild-Wood Distance Buffer (`+25` blocks):** Prevents chopping decorative trees/wood near any Protected Zone.
+* **Strict Approved Build Zones (`!buildzone OpenPlains 20`):** Bot only places blueprint blocks inside open areas you explicitly approve (and refuses to create a build zone overlapping a Protected Zone).
+
+### Live In-Game Chat Commands
+| Command | Action |
+| :--- | :--- |
+| `!help` | Show quick command summary |
+| `!mode [name]` | Check or switch between all 10 modes |
+| `!blueprint [name]` | List or select a blueprint |
+| `!buildhere <name>` | Anchor a blueprint at your feet (must be inside an Approved Build Zone) & start building |
+| `!quest [list\|start <id>\|random\|done]` | Manage co-op quests |
+| `!quip` / `!joke` / `!idea` | Trigger a funny gamer quip or creative build pitch |
+| `!equip <sword\|axe\|pickaxe\|map\|blocks>` | Equip best matching hotbar item |
+| `!dance` / `!stop` | Instant crouch-spam dance / hold position |
+| `!protect <name> [radius]` | Lock down an area so the bot never modifies blocks there |
+| `!buildzone <name> [radius]` | Approve an open plains area for blueprint building |
+| `!zones` · `!goals` · `!inv` · `!brain on\|off` | Inspect zones, survival checklist, inventory, or toggle AI brain |
+
+---
+
+## Quickstart (5 Minutes Locally)
+
+### Prerequisites
+* **Node.js 22+**
+* A secondary **Microsoft / Xbox account** invited to your Minecraft Bedrock Realm
+* A free-tier **Gemini API Key** from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) *(or local Ollama)*
+
+### 1. Clone & Install
+```bash
+git clone https://github.com/techkayacodes/bedrock-realms-ai-bot.git
+cd bedrock-realms-ai-bot
+npm install
+```
+
+### 2. Configure `.env` & `world-rules.json`
+```bash
+cp .env.example .env
+cp world-rules.example.json world-rules.json
+```
+Edit `.env` and fill in:
+* `GEMINI_API_KEY` — your Gemini API key
+* `MINECRAFT_USERNAME` — your bot's Xbox Gamertag
+* `OWNER_GAMERTAG` — your main Minecraft Gamertag
+* `MINECRAFT_REALM_NAME` (or `MINECRAFT_REALM_ID` after Step 3)
+
+### 3. One-Time Xbox Live Device Login
+Run the auth helper *(tip: open the Microsoft link in an **InPrivate/Incognito** window so you sign into your **bot** Xbox account, not your personal account!)*:
+```bash
+npm run auth -- --username YourBotGamertag
+```
+It caches OAuth tokens securely inside `auth-cache/` (gitignored) and prints your **Realm ID**. Paste that ID into `MINECRAFT_REALM_ID` in `.env`.
+
+### 4. Run Option A — Standalone Autonomous Bot (`npm run daemon`)
+```bash
+npm run daemon
+```
+*(Make sure the bot's Xbox account is NOT currently logged into the Realm on another device, otherwise Realms returns `server_id_conflict`.)*
+
+### 5. Run Option B — Connect as an MCP Server (Google Antigravity / Claude Desktop)
+Add to `~/.gemini/config/mcp_config.json` (Antigravity) or `claude_desktop_config.json` (Claude Desktop):
+```json
+{
+  "mcpServers": {
+    "minecraft-bedrock": {
+      "command": "node",
+      "args": [
+        "/ABSOLUTE/PATH/TO/bedrock-realms-ai-bot/src/index.mjs",
+        "--username",
+        "YourBotGamertag",
+        "--realm-id",
+        "YOUR_REALM_ID"
+      ]
+    }
+  }
+}
+```
+Exposes **30 MCP tools** (`minecraft_connect`, `minecraft_set_mode`, `minecraft_quest_control`, `minecraft_emote`, `minecraft_equip_best`, `minecraft_place_block`, `minecraft_dig_block`, `minecraft_get_inventory`, `minecraft_add_protected_zone`, `minecraft_add_build_zone`, `minecraft_set_blueprint`, etc.).
+
+---
+
+## \$0/Month 24/7 Cloud Hosting (Oracle Cloud Always Free + Docker + Tailscale)
+
+Run your bot **24/7 completely independent of your home PC** using Oracle Cloud's Always Free tier + Docker + your private Tailscale network:
+
+### 1. Create an Oracle Cloud Always Free VM
+1. Sign up at [cloud.oracle.com](https://cloud.oracle.com) (Always Free tier).
+2. Create a Compute Instance:
+   * **OS Image:** `Canonical Ubuntu 24.04` *(Always Free-eligible)*
+   * **Shape:** `VM.Standard.E2.1.Micro` *(Always Free-eligible, 1 GB RAM — plenty for this ~90 MB Node bot!)* or `VM.Standard.A1.Flex` if in capacity
+   * **Networking:** Default VCN & public subnet with public IPv4
+   * **SSH Keys:** Paste your local SSH public key (`ssh-keygen -t ed25519`)
+
+### 2. Bootstrap Swap, Docker, and Tailscale on the VM
+SSH into your new VM (`ssh ubuntu@<VM_PUBLIC_IP>`), clone this repo, and run the 1-command setup script:
+```bash
+git clone https://github.com/techkayacodes/bedrock-realms-ai-bot.git ~/steve-bot
+cd ~/steve-bot
+bash deploy/setup-vm.sh
+```
+
+### 3. Join Your Private Tailscale Mesh
+```bash
+sudo tailscale up --ssh --hostname bedrock-bot-cloud
+```
+Approve the link in your browser — your cloud VM is now privately reachable from any device on your Tailscale (`ssh ubuntu@bedrock-bot-cloud`)!
+
+### 4. Copy Your Local Secrets & Auth Cache to the VM
+From your local machine (after completing Step 3 `npm run auth` locally):
+```bash
+scp .env world-rules.json ubuntu@bedrock-bot-cloud:~/steve-bot/
+scp -r auth-cache ubuntu@bedrock-bot-cloud:~/steve-bot/
+```
+
+### 5. Launch 24/7 in Docker!
+```bash
+ssh ubuntu@bedrock-bot-cloud "cd ~/steve-bot && sudo docker compose up -d --build"
+```
+Watch live logs anytime:
+```bash
+ssh ubuntu@bedrock-bot-cloud "sudo docker logs -f --tail 40 bedrock-ai-bot"
+```
+*(Note: Keep local Antigravity MCP disconnected while the cloud container is running so Mojang Realms doesn't see two logins on the same Xbox account.)*
+
+---
+
+## Technical Notes (Bedrock `1.26.x` Protocol)
+* **Player Simulation Handshake:** Modern Bedrock `1.26.x` Realms ignore movement/equipment until the client sends `serverbound_loading_screen` (`type: 1`, then `type: 2`) and `respawn` (`state: 2`) after join.
+* **Real Block Placement:** Uses the 3-step `player_action (start_item_use_on)` → `inventory_transaction (item_use / click_block)` with auto-probed ground `block_runtime_id` from `update_block` → `player_action (stop_item_use_on)`.
+* **Pure-JS Cloud Networking:** Uses `jsp-raknet` + `werift` WebRTC NetherNet so Docker builds cleanly with `--ignore-scripts` and zero C++ toolchain needed.
+
+---
+
+## License
+MIT © 2026 [techkayacodes](https://github.com/techkayacodes)

@@ -1,0 +1,17 @@
+{
+  "name": "bedrock-realms-mcp",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "MCP server connecting Antigravity to Minecraft Bedrock Edition Realms via bedrock-protocol",
+  "main": "src/index.mjs",
+  "scripts": {
+    "auth": "node src/auth.mjs",
+    "start": "node src/index.mjs",
+    "daemon": "node src/daemon.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "bedrock-protocol": "^3.62.0",
+    "zod": "^3.25.0"
+  }
+}

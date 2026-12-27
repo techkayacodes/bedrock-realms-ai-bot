@@ -1,0 +1,28 @@
+{
+  "realmName": "MyBedrockRealm",
+  "ownerGamertag": "YourMainGamertag",
+  "strictBuildZoneOnly": true,
+  "neverBreakExistingStructures": true,
+  "minWildWoodBufferBlocks": 25,
+  "allowedBuilds": [
+    "brictora_autofarm",
+    "brictora_autofarm_tier2",
+    "sugarcane_autofarm",
+    "survival_outpost",
+    "watch_post",
+    "campfire_lounge",
+    "mini_storage_barn",
+    "animal_pen",
+    "bridge_span",
+    "beacon_monument"
+  ],
+  "protectedZones": [
+    {
+      "name": "Homebase",
+      "description": "Replace with your base coordinates (or stand in base and type !protect Homebase 30 in chat).",
+      "min": { "x": -25, "y": 0, "z": -25 },
+      "max": { "x": 25, "y": 120, "z": 25 }
+    }
+  ],
+  "approvedBuildZones": []
+}
