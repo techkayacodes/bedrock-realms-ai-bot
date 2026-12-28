@@ -216,6 +216,38 @@ export const BLUEPRINTS = {
       { dx: 2, dy: 2, dz: 2, tag: 'trim' },
     ],
   },
+
+  steve_base: {
+    id: 'steve_base',
+    name: "Steve's Personal Survival Base",
+    category: 'base',
+    inspirationUrl: 'https://brictora.build',
+    vibe: 'cozy 7x7 survival cabin with corner timber pillars, front doorway, side/back windows, and roof trim for Steve to call home',
+    dimensions: { width: 7, depth: 7, height: 4 },
+    materialsNeeded: { cobblestone: 48, spruce_planks: 36, spruce_log: 16, torch: 4, chest: 2, crafting_table: 1, furnace: 1 },
+    blocks: [
+      // Layer 0 (y=0): Solid 7x7 foundation ring with front doorway at (dx=3, dz=6)
+      { dx: 0, dy: 0, dz: 0, tag: 'trim' }, { dx: 1, dy: 0, dz: 0, tag: 'wall' }, { dx: 2, dy: 0, dz: 0, tag: 'wall' }, { dx: 3, dy: 0, dz: 0, tag: 'wall' }, { dx: 4, dy: 0, dz: 0, tag: 'wall' }, { dx: 5, dy: 0, dz: 0, tag: 'wall' }, { dx: 6, dy: 0, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 0, dz: 1, tag: 'wall' }, { dx: 0, dy: 0, dz: 2, tag: 'wall' }, { dx: 0, dy: 0, dz: 3, tag: 'wall' }, { dx: 0, dy: 0, dz: 4, tag: 'wall' }, { dx: 0, dy: 0, dz: 5, tag: 'wall' },
+      { dx: 6, dy: 0, dz: 1, tag: 'wall' }, { dx: 6, dy: 0, dz: 2, tag: 'wall' }, { dx: 6, dy: 0, dz: 3, tag: 'wall' }, { dx: 6, dy: 0, dz: 4, tag: 'wall' }, { dx: 6, dy: 0, dz: 5, tag: 'wall' },
+      { dx: 0, dy: 0, dz: 6, tag: 'trim' }, { dx: 1, dy: 0, dz: 6, tag: 'wall' }, { dx: 2, dy: 0, dz: 6, tag: 'wall' }, { dx: 4, dy: 0, dz: 6, tag: 'wall' }, { dx: 5, dy: 0, dz: 6, tag: 'wall' }, { dx: 6, dy: 0, dz: 6, tag: 'trim' },
+      // Layer 1 (y=1): Walls with doorway gap (dx=3,dz=6) and window gaps on sides & back
+      { dx: 0, dy: 1, dz: 0, tag: 'trim' }, { dx: 1, dy: 1, dz: 0, tag: 'wood' }, { dx: 2, dy: 1, dz: 0, tag: 'wood' }, { dx: 4, dy: 1, dz: 0, tag: 'wood' }, { dx: 5, dy: 1, dz: 0, tag: 'wood' }, { dx: 6, dy: 1, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 1, dz: 1, tag: 'wood' }, { dx: 0, dy: 1, dz: 2, tag: 'wood' }, { dx: 0, dy: 1, dz: 4, tag: 'wood' }, { dx: 0, dy: 1, dz: 5, tag: 'wood' },
+      { dx: 6, dy: 1, dz: 1, tag: 'wood' }, { dx: 6, dy: 1, dz: 2, tag: 'wood' }, { dx: 6, dy: 1, dz: 4, tag: 'wood' }, { dx: 6, dy: 1, dz: 5, tag: 'wood' },
+      { dx: 0, dy: 1, dz: 6, tag: 'trim' }, { dx: 1, dy: 1, dz: 6, tag: 'wood' }, { dx: 2, dy: 1, dz: 6, tag: 'wood' }, { dx: 4, dy: 1, dz: 6, tag: 'wood' }, { dx: 5, dy: 1, dz: 6, tag: 'wood' }, { dx: 6, dy: 1, dz: 6, tag: 'trim' },
+      // Layer 2 (y=2): Upper wall band & doorway lintel
+      { dx: 0, dy: 2, dz: 0, tag: 'trim' }, { dx: 1, dy: 2, dz: 0, tag: 'wood' }, { dx: 2, dy: 2, dz: 0, tag: 'wood' }, { dx: 3, dy: 2, dz: 0, tag: 'wood' }, { dx: 4, dy: 2, dz: 0, tag: 'wood' }, { dx: 5, dy: 2, dz: 0, tag: 'wood' }, { dx: 6, dy: 2, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 2, dz: 1, tag: 'wood' }, { dx: 0, dy: 2, dz: 2, tag: 'wood' }, { dx: 0, dy: 2, dz: 3, tag: 'wood' }, { dx: 0, dy: 2, dz: 4, tag: 'wood' }, { dx: 0, dy: 2, dz: 5, tag: 'wood' },
+      { dx: 6, dy: 2, dz: 1, tag: 'wood' }, { dx: 6, dy: 2, dz: 2, tag: 'wood' }, { dx: 6, dy: 2, dz: 3, tag: 'wood' }, { dx: 6, dy: 2, dz: 4, tag: 'wood' }, { dx: 6, dy: 2, dz: 5, tag: 'wood' },
+      { dx: 0, dy: 2, dz: 6, tag: 'trim' }, { dx: 1, dy: 2, dz: 6, tag: 'wood' }, { dx: 2, dy: 2, dz: 6, tag: 'wood' }, { dx: 3, dy: 2, dz: 6, tag: 'wood' }, { dx: 4, dy: 2, dz: 6, tag: 'wood' }, { dx: 5, dy: 2, dz: 6, tag: 'wood' }, { dx: 6, dy: 2, dz: 6, tag: 'trim' },
+      // Layer 3 (y=3): Roof perimeter trim & corner finials
+      { dx: 0, dy: 3, dz: 0, tag: 'trim' }, { dx: 1, dy: 3, dz: 0, tag: 'wall' }, { dx: 2, dy: 3, dz: 0, tag: 'wall' }, { dx: 3, dy: 3, dz: 0, tag: 'wall' }, { dx: 4, dy: 3, dz: 0, tag: 'wall' }, { dx: 5, dy: 3, dz: 0, tag: 'wall' }, { dx: 6, dy: 3, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 3, dz: 1, tag: 'wall' }, { dx: 0, dy: 3, dz: 2, tag: 'wall' }, { dx: 0, dy: 3, dz: 3, tag: 'wall' }, { dx: 0, dy: 3, dz: 4, tag: 'wall' }, { dx: 0, dy: 3, dz: 5, tag: 'wall' },
+      { dx: 6, dy: 3, dz: 1, tag: 'wall' }, { dx: 6, dy: 3, dz: 2, tag: 'wall' }, { dx: 6, dy: 3, dz: 3, tag: 'wall' }, { dx: 6, dy: 3, dz: 4, tag: 'wall' }, { dx: 6, dy: 3, dz: 5, tag: 'wall' },
+      { dx: 0, dy: 3, dz: 6, tag: 'trim' }, { dx: 1, dy: 3, dz: 6, tag: 'wall' }, { dx: 2, dy: 3, dz: 6, tag: 'wall' }, { dx: 3, dy: 3, dz: 6, tag: 'wall' }, { dx: 4, dy: 3, dz: 6, tag: 'wall' }, { dx: 5, dy: 3, dz: 6, tag: 'wall' }, { dx: 6, dy: 3, dz: 6, tag: 'trim' },
+    ],
+  },
 };
 
 export function listBlueprints() {
