@@ -24,5 +24,6 @@
       "max": { "x": 25, "y": 120, "z": 25 }
     }
   ],
-  "approvedBuildZones": []
+  "approvedBuildZones": [],
+  "storageChests": []
 }
