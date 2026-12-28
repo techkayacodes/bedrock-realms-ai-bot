@@ -43,7 +43,7 @@ brain = new SteveBrain(bot, rules);
 
 const server = new McpServer({
   name: 'bedrock-realms-mcp',
-  version: '3.1.0',
+  version: '3.2.0',
 });
 
 function ok(data) {
@@ -243,6 +243,49 @@ server.tool(
   async () => {
     try {
       return ok(await bot.eatAnyAvailableFood());
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_set_chest',
+  'Register a storage chest for Steve to stash collected loot into (either at explicit coordinates, or by auto-detecting a chest adjacent to the bot/player).',
+  {
+    name: z.string().optional().describe('Friendly name for the chest (e.g. PlainsChest, LootChest1)'),
+    player: z.string().optional().describe('Optional nearby player name to scan around for an adjacent chest'),
+    x: z.number().optional().describe('Optional exact chest X coordinate'),
+    y: z.number().optional().describe('Optional exact chest Y coordinate'),
+    z: z.number().optional().describe('Optional exact chest Z coordinate'),
+  },
+  async ({ name, player, x, y, z: zCoord }) => {
+    try {
+      const chestName = name || `LootChest${(rules.data.storageChests?.length || 0) + 1}`;
+      if (x != null && y != null && zCoord != null) {
+        return ok(rules.addStorageChest({ name: chestName, x, y, z: zCoord, dimension: bot.dimension }));
+      }
+      const p = player ? bot.findPlayer(player) : null;
+      const found = await bot.findAdjacentChest(p?.position || bot.position);
+      if (!found) {
+        return fail(new Error('No chest detected within 2 blocks. Stand beside a chest or pass explicit x, y, z coordinates.'));
+      }
+      return ok(rules.addStorageChest({ name: chestName, x: found.x, y: found.y, z: found.z, dimension: bot.dimension }));
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_store_inventory',
+  'Walk to the nearest saved (or adjacent) storage chest and deposit excess collected items while keeping tools, map, food, and active build blocks.',
+  {
+    keepBuildBlocks: z.boolean().optional().describe('Keep 1 stack of building blocks in hotbar (default true)'),
+  },
+  async ({ keepBuildBlocks }) => {
+    try {
+      return ok(await brain.doStoreLootStep({ announce: true, keepBuildBlocks: keepBuildBlocks ?? true }));
     } catch (err) {
       return fail(err);
     }
