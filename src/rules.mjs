@@ -25,6 +25,7 @@ export const DEFAULT_WORLD_RULES = {
   ],
   protectedZones: [],
   approvedBuildZones: [],
+  storageChests: [],
 };
 
 function pointInBox(pos, box) {
@@ -54,6 +55,9 @@ export class WorldRules {
             : DEFAULT_WORLD_RULES.protectedZones,
           approvedBuildZones: Array.isArray(parsed.approvedBuildZones)
             ? parsed.approvedBuildZones
+            : [],
+          storageChests: Array.isArray(parsed.storageChests)
+            ? parsed.storageChests
             : [],
         };
       }
@@ -163,6 +167,41 @@ export class WorldRules {
       if (pointInBox(pos, zone)) return zone;
     }
     return null;
+  }
+
+  addStorageChest({ name = 'LootChest', x, y, z, dimension = 'overworld' }) {
+    const chest = {
+      name: String(name || 'LootChest'),
+      x: Math.floor(x),
+      y: Math.floor(y),
+      z: Math.floor(z),
+      dimension: String(dimension || 'overworld'),
+    };
+    if (!Array.isArray(this.data.storageChests)) this.data.storageChests = [];
+    // Deduplicate by name OR exact same coordinates
+    this.data.storageChests = this.data.storageChests.filter(
+      (c) =>
+        c.name.toLowerCase() !== chest.name.toLowerCase() &&
+        !(c.x === chest.x && c.y === chest.y && c.z === chest.z)
+    );
+    this.data.storageChests.push(chest);
+    this.save();
+    return chest;
+  }
+
+  getNearestChest(pos, maxDistance = 64) {
+    const list = Array.isArray(this.data.storageChests) ? this.data.storageChests : [];
+    if (!list.length || !pos) return null;
+    let best = null;
+    let bestDist = Infinity;
+    for (const c of list) {
+      const d = Math.hypot((pos.x ?? 0) - c.x, (pos.y ?? 0) - c.y, (pos.z ?? 0) - c.z);
+      if (d <= maxDistance && d < bestDist) {
+        bestDist = d;
+        best = { ...c, distance: Number(d.toFixed(1)) };
+      }
+    }
+    return best;
   }
 
   /**
