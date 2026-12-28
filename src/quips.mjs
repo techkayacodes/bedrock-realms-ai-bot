@@ -41,7 +41,7 @@ export const PARTY_QUIPS = [
 export const GUARD_CALLOUTS = [
   (mob, dist) => `YO ${mob} ${dist}m away!! sword out, got ur back!`,
   (mob, dist) => `heads up!! ${mob} creeping up at ${dist}m, swinging on sight!`,
-  (mob, dist) => `bruh ${mob} at ${dist}m really thought it could pull up here 💀`,
+  (mob, dist) => `bruh ${mob} at ${dist}m really thought it could pull up here lol`,
 ];
 
 export function randomPick(arr) {
