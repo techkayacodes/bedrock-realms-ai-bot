@@ -79,13 +79,14 @@ STRICT REALM SAFETY RULES (NEVER VIOLATE):
 3. Only place blueprint blocks inside APPROVED empty-plains build zones.
 
 ALL 10 MODES YOU SUPPORT:
-follow, freeroam, collect, build, casual (you decide!), guard (bodyguard vs hostiles), party (crouch dance & hype), scout (wide recon + coord callouts), quest (co-op adventure), afk (chill standby).
+follow, freeroam, collect, build, casual (you autonomously set your own survival objectives: collect, build, store_loot, guard, scout, follow!), guard (bodyguard vs hostiles), party (crouch dance & hype), scout (wide recon + coord callouts), quest (co-op adventure), afk (chill standby).
 
 OUTPUT FORMAT (strict JSON only, no markdown):
 {
   "say": "short gamer chat message (or empty string to stay chill)",
-  "action": "none" | "follow" | "stop_follow" | "look_at_chief" | "jump" | "wave" | "sneak_greet" | "crouch_dance" | "spin_jump" | "collect_items" | "equip_sword" | "set_mode",
+  "action": "none" | "follow" | "stop_follow" | "look_at_chief" | "jump" | "wave" | "sneak_greet" | "crouch_dance" | "spin_jump" | "collect_items" | "store_loot" | "equip_sword" | "set_mode",
   "mode": "follow" | "freeroam" | "collect" | "build" | "casual" | "guard" | "party" | "scout" | "quest" | "afk",
+  "objective": "collect" | "build" | "store_loot" | "guard" | "scout" | "freeroam" | "follow",
   "thought": "brief internal note"
 }`;
 
@@ -98,6 +99,7 @@ export class SteveBrain {
     this.enabled = true;
     this.mode = 'casual';
     this.casualActivity = 'freeroam';
+    this.currentObjective = null; // { id, title, mode, reason, startedAt, expiresAt }
     this.activeBlueprintId = 'brictora_autofarm';
     this.customBuildOrigin = null; // set via !buildhere <bp>
     this.activeQuestId = null;
@@ -115,6 +117,9 @@ export class SteveBrain {
     this.lastHungerQuipAt = 0;
     this.lastEatAttemptAt = 0;
     this.lastScoutCalloutAt = 0;
+    this.lastStoreAttemptAt = 0;
+    this.lastChestHintAt = 0;
+    this.lastObjectiveSwitchAt = 0;
     this.recentSpoken = [];
     this.seenPlayers = new Set();
     this.conversationHistory = [];
@@ -187,6 +192,7 @@ export class SteveBrain {
       enabled: this.enabled,
       botMode: this.mode,
       casualActivity: this.mode === 'casual' ? this.casualActivity : null,
+      currentObjective: this.mode === 'casual' ? this.currentObjective : null,
       activeBlueprint: {
         id: bp.id,
         name: bp.name,
@@ -202,6 +208,7 @@ export class SteveBrain {
       ambientIntervalMs: this.ambientIntervalMs,
       protectedZones: this.rules.data.protectedZones.map((z) => z.name),
       approvedBuildZones: this.rules.data.approvedBuildZones.map((z) => z.name),
+      storageChests: (this.rules.data.storageChests || []).map((c) => `${c.name} (${c.x},${c.y},${c.z})`),
     };
   }
 
@@ -260,7 +267,11 @@ export class SteveBrain {
       } else if (resolved === 'freeroam' || resolved === 'scout' || resolved === 'casual') {
         this.bot.followPlayer({ stop: true });
         this.roamAnchor = { ...this.bot.position };
-        if (resolved === 'casual') this.casualActivity = 'freeroam';
+        if (resolved === 'casual') {
+          this.casualActivity = 'freeroam';
+          this.currentObjective = null;
+          this.lastObjectiveSwitchAt = 0;
+        }
       } else {
         this.bot.followPlayer({ stop: true });
       }
@@ -373,15 +384,19 @@ export class SteveBrain {
       }
 
       let effectiveMode = this.mode;
-      if (this.mode === 'casual') effectiveMode = this.casualActivity;
-      else if (this.mode === 'quest') {
+      if (this.mode === 'casual') {
+        this.evaluateCasualObjective();
+        effectiveMode = this.currentObjective?.mode || this.casualActivity;
+      } else if (this.mode === 'quest') {
         const q = QUESTS[this.activeQuestId] || QUESTS.autofarm;
         effectiveMode = q.recommendedMode || 'follow';
       }
 
       const owner = this.rules.data.ownerGamertag || 'Player1';
 
-      if (effectiveMode === 'follow') {
+      if (effectiveMode === 'store_loot') {
+        await this.doStoreLootStep({ announce: true });
+      } else if (effectiveMode === 'follow') {
         if (!this.bot.moveControl.followPlayer) {
           this.bot.followPlayer({ player: owner, stopRadius: 2.2 });
         }
@@ -404,6 +419,237 @@ export class SteveBrain {
     } finally {
       this.behaviorBusy = false;
     }
+  }
+
+  setCasualObjective(mode, { title, reason, durationMs = 75000, announce = true } = {}) {
+    const valid = ['collect', 'build', 'store_loot', 'guard', 'scout', 'freeroam', 'follow', 'party'];
+    const resolved = valid.includes(mode) ? mode : 'freeroam';
+    const prevMode = this.currentObjective?.mode;
+    this.casualActivity = resolved;
+    this.lastObjectiveSwitchAt = Date.now();
+    this.currentObjective = {
+      id: resolved,
+      mode: resolved,
+      title: title || `Autonomous ${resolved}`,
+      reason: reason || 'Self-directed casual mode objective',
+      startedAt: Date.now(),
+      expiresAt: Date.now() + durationMs,
+    };
+
+    const owner = this.rules.data.ownerGamertag || 'Player1';
+    if (this.bot.state === 'spawned') {
+      if (resolved === 'follow' || resolved === 'guard') {
+        this.bot.followPlayer({ player: owner, stopRadius: resolved === 'guard' ? 2.6 : 2.2 });
+        if (resolved === 'guard') this.bot.equipBest('sword');
+      } else {
+        this.bot.followPlayer({ stop: true });
+      }
+      if (announce && prevMode !== resolved && Date.now() - this.lastSpokeAt > 18000) {
+        const bp = BLUEPRINTS[this.activeBlueprintId];
+        const callouts = {
+          collect: `new objective: switching to collect mode to grab loot nearby!`,
+          build: `new objective: switching to build mode - working on ${bp?.id || 'blueprint'} in the plains!`,
+          store_loot: `new objective: pockets getting full, heading to stash my loot in a chest!`,
+          guard: `new objective: hostiles nearby - sword out, guard mode on!`,
+          scout: `new objective: heading out to scout the area for mobs & loot!`,
+          follow: `new objective: gonna roll with u for a bit ${owner}!`,
+          freeroam: `new objective: taking a chill lap around the area!`,
+          party: `new objective: quick hype dance break lets gooo!`,
+        };
+        this.say(callouts[resolved]);
+      }
+    }
+    this.log(`Casual objective -> ${resolved} (${this.currentObjective.title})`);
+    return this.currentObjective;
+  }
+
+  /**
+   * Autonomous self-directed objective planner for `casual` mode.
+   * Dynamically switches Steve between guard, store_loot, collect, build, scout, freeroam, and follow!
+   */
+  evaluateCasualObjective() {
+    const now = Date.now();
+    const nearby = this.bot.getNearby({ maxDistance: 24 });
+    const hostiles = nearby.entities.filter((e) => HOSTILE_REGEX.test(e.type) && e.distance <= 11);
+    const drops = nearby.droppedItems;
+    const inv = this.bot.getInventory();
+    const stashable = this.bot.getStashableSlots({ keepBuildBlocks: true });
+    const nearestChest = this.rules.getNearestChest(this.bot.position, 48);
+    const hasChestItem = inv.hotbar.some((i) => i.name.endsWith(':chest'));
+    const insideBuildZone = Boolean(this.rules.checkApprovedBuild(this.bot.position));
+    const canPlaceOwnChest = hasChestItem && insideBuildZone;
+    const canStoreNow =
+      (stashable.length >= 4 || inv.totalNonEmptySlots >= 12) &&
+      (Boolean(nearestChest) || canPlaceOwnChest) &&
+      now - this.lastStoreAttemptAt > 90000;
+
+    // 1. Immediate threat -> switch to guard!
+    if (hostiles.length > 0) {
+      if (this.currentObjective?.mode !== 'guard') {
+        this.setCasualObjective('guard', {
+          title: `Defend against ${hostiles[0].type.replace('minecraft:', '')}`,
+          reason: `Hostile mob at ${hostiles[0].distance}m`,
+          durationMs: 30000,
+          announce: true,
+        });
+      }
+      return;
+    }
+
+    // 2. Inventory getting crowded and a chest is available -> save inventory to chest!
+    if (canStoreNow && this.currentObjective?.mode !== 'store_loot') {
+      this.setCasualObjective('store_loot', {
+        title: nearestChest ? `Deposit ${stashable.length} stacks into ${nearestChest.name}` : 'Place chest and stash excess loot',
+        reason: `${stashable.length} stashable stacks (${inv.totalNonEmptySlots} total slots)`,
+        durationMs: 45000,
+        announce: true,
+      });
+      return;
+    }
+
+    // Hint player politely if inventory is getting full but no chest is saved nearby
+    if (inv.totalNonEmptySlots >= 14 && !nearestChest && !canPlaceOwnChest && now - this.lastChestHintAt > 240000) {
+      this.lastChestHintAt = now;
+      this.say(`yo my pockets are packed (${inv.totalNonEmptySlots} slots) - stand by a chest and type !setchest so i can stash my loot!`);
+    }
+
+    // 3. Dropped items spotted nearby -> switch to collect!
+    if (drops.length > 0 && this.currentObjective?.mode !== 'collect' && this.currentObjective?.mode !== 'store_loot') {
+      this.setCasualObjective('collect', {
+        title: `Collect ${drops.length} dropped item(s) nearby`,
+        reason: `Spotted ${drops[0].type.replace('minecraft:', '')} at ${drops[0].distance}m`,
+        durationMs: 40000,
+        announce: true,
+      });
+      return;
+    }
+
+    // Keep current objective running until it expires or finishes
+    if (this.currentObjective && now < this.currentObjective.expiresAt) {
+      return;
+    }
+
+    // 4. Time to pick a fresh self-directed objective!
+    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.brictora_autofarm;
+    const hasBuildZone = this.rules.data.approvedBuildZones.length > 0;
+    const hasBuildBlocks = inv.hotbar.some(
+      (i) => i.blockRuntimeId > 0 || /stone_bricks|cobblestone|planks|log|dirt/.test(i.name)
+    );
+    const canBuild = hasBuildZone && hasBuildBlocks && this.buildCursor < bp.blocks.length;
+
+    const candidates = [];
+    if (canBuild) {
+      candidates.push({ mode: 'build', weight: 3, title: `Build ${bp.id} (${this.buildCursor}/${bp.blocks.length})`, durationMs: 85000 });
+    }
+    if (stashable.length >= 2 && (nearestChest || canPlaceOwnChest) && now - this.lastStoreAttemptAt > 120000) {
+      candidates.push({ mode: 'store_loot', weight: 2, title: `Organize loot into ${nearestChest?.name || 'chest'}`, durationMs: 45000 });
+    }
+    candidates.push(
+      { mode: 'collect', weight: 2, title: 'Forage and sweep for dropped loot', durationMs: 65000 },
+      { mode: 'scout', weight: 2, title: 'Scout nearby terrain and mobs', durationMs: 65000 },
+      { mode: 'freeroam', weight: 1, title: 'Roam and explore around squad', durationMs: 60000 },
+      { mode: 'follow', weight: 1, title: 'Hang out and follow squad leader', durationMs: 55000 }
+    );
+
+    // Avoid picking the exact same objective twice in a row when alternatives exist
+    const prev = this.currentObjective?.mode;
+    const filtered = candidates.filter((c) => c.mode !== prev);
+    const pool = filtered.length ? filtered : candidates;
+    const totalWeight = pool.reduce((sum, c) => sum + c.weight, 0);
+    let r = Math.random() * totalWeight;
+    let chosen = pool[0];
+    for (const c of pool) {
+      r -= c.weight;
+      if (r <= 0) {
+        chosen = c;
+        break;
+      }
+    }
+
+    this.setCasualObjective(chosen.mode, {
+      title: chosen.title,
+      reason: 'Scheduled self-directed casual objective rotation',
+      durationMs: chosen.durationMs,
+      announce: true,
+    });
+  }
+
+  /**
+   * Walk to the nearest saved (or adjacent / self-placed) chest and deposit excess collected items!
+   */
+  async doStoreLootStep({ announce = true, keepBuildBlocks = true } = {}) {
+    this.lastStoreAttemptAt = Date.now();
+    let chest = this.rules.getNearestChest(this.bot.position, 56);
+
+    // If no saved chest nearby, check if there is already a chest right next to Steve!
+    if (!chest) {
+      const adjacent = await this.bot.findAdjacentChest(this.bot.position);
+      if (adjacent) {
+        chest = this.rules.addStorageChest({
+          name: `AutoChest_${adjacent.x}_${adjacent.z}`,
+          x: adjacent.x,
+          y: adjacent.y,
+          z: adjacent.z,
+          dimension: this.bot.dimension,
+        });
+      }
+    }
+
+    // If still no chest, and Steve holds a chest in hotbar inside an Approved Build Zone, place it safely!
+    if (!chest && this.rules.checkApprovedBuild(this.bot.position)) {
+      const inv = this.bot.getInventory();
+      const chestSlot = inv.hotbar.find((i) => i.name.endsWith(':chest'));
+      if (chestSlot) {
+        const fx = Math.floor(this.bot.position.x);
+        const fy = Math.floor(this.bot.position.y - 1.62);
+        const fz = Math.floor(this.bot.position.z);
+        const spots = [
+          { x: fx + 1, y: fy - 1, z: fz },
+          { x: fx - 1, y: fy - 1, z: fz },
+          { x: fx, y: fy - 1, z: fz + 1 },
+          { x: fx, y: fy - 1, z: fz - 1 },
+        ];
+        for (const s of spots) {
+          try {
+            const placed = await this.bot.placeBlock({ x: s.x, y: s.y, z: s.z, face: 'up', slot: chestSlot.slot });
+            if (placed.placed) {
+              chest = this.rules.addStorageChest({
+                name: 'SteveLootChest',
+                x: placed.placedAt.x,
+                y: placed.placedAt.y,
+                z: placed.placedAt.z,
+                dimension: this.bot.dimension,
+              });
+              if (announce) this.say(`placed my own loot chest at (${chest.x},${chest.y},${chest.z}) inside the build zone!`);
+              break;
+            }
+          } catch {
+            // respect safety rules
+          }
+        }
+      }
+    }
+
+    if (!chest) {
+      if (this.mode === 'casual') this.currentObjective = null;
+      return { deposited: 0, items: [], reason: 'No storage chest registered or nearby. Stand by a chest and type !setchest!' };
+    }
+
+    const res = await this.bot.depositExcessToChest(chest, { keepBuildBlocks });
+    if (res.deposited > 0) {
+      const summary = res.items.slice(0, 4).map((i) => `${i.count}x ${i.name}`).join(', ');
+      if (announce) {
+        this.say(`stashed ${res.deposited} stack(s) into ${chest.name} (${summary})! pockets clean!`, { allowDuplicate: true });
+      }
+    } else if (announce && res.reason) {
+      this.log(`Store loot result: ${res.reason}`);
+    }
+
+    // Mark store_loot objective complete so casual mode moves on to the next fun objective!
+    if (this.mode === 'casual' && this.currentObjective?.mode === 'store_loot') {
+      this.currentObjective = null;
+    }
+    return res;
   }
 
   async doFreeRoamStep(owner, leashRadius = 24) {
@@ -636,7 +882,60 @@ export class SteveBrain {
 
     try {
       if (cmd === 'help') {
-        this.say('cmds: !mode <10 modes>, !blueprint, !buildhere <bp>, !quest, !quip, !idea, !dance, !equip <item>, !protect, !buildzone, !goals, !inv');
+        this.say('cmds: !mode, !objective, !setchest, !store, !eat, !blueprint, !buildhere, !quest, !quip, !idea, !protect, !buildzone, !goals, !inv');
+      } else if (cmd === 'setchest' || cmd === 'chest') {
+        const name = arg1 && isNaN(Number(arg1)) ? arg1 : `LootChest${(this.rules.data.storageChests?.length || 0) + 1}`;
+        const coordOffset = arg1 && isNaN(Number(arg1)) ? 2 : 1;
+        const cx = Number(parts[coordOffset]);
+        const cy = Number(parts[coordOffset + 1]);
+        const cz = Number(parts[coordOffset + 2]);
+        if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz)) {
+          const saved = this.rules.addStorageChest({ name, x: cx, y: cy, z: cz, dimension: this.bot.dimension });
+          this.say(`saved storage chest "${saved.name}" at (${saved.x}, ${saved.y}, ${saved.z})! type !store anytime!`, { allowDuplicate: true });
+        } else {
+          this.say(`scanning right next to ${sender} for a chest...`, { allowDuplicate: true });
+          const found = await this.bot.findAdjacentChest(refPos);
+          if (found) {
+            const saved = this.rules.addStorageChest({ name, x: found.x, y: found.y, z: found.z, dimension: this.bot.dimension });
+            this.say(`found & saved chest "${saved.name}" at (${saved.x}, ${saved.y}, ${saved.z})! ill stash my loot there!`, { allowDuplicate: true });
+          } else {
+            this.say(`couldnt detect a chest right next to u - stand beside a chest and retry !setchest or pass coords: !setchest base X Y Z`, { allowDuplicate: true });
+          }
+        }
+      } else if (cmd === 'chests') {
+        const list = this.rules.data.storageChests || [];
+        if (!list.length) {
+          this.say('no storage chests saved yet! stand by a chest and type !setchest [name]', { allowDuplicate: true });
+        } else {
+          const text = list.map((c) => `${c.name}(${c.x},${c.y},${c.z})`).join(', ');
+          this.say(`saved chests: ${text.slice(0, 140)}`, { allowDuplicate: true });
+        }
+      } else if (cmd === 'store' || cmd === 'stash' || cmd === 'deposit') {
+        const res = await this.doStoreLootStep({ announce: false, keepBuildBlocks: arg1 !== 'all' });
+        if (res.deposited > 0) {
+          const summary = res.items.slice(0, 4).map((i) => `${i.count}x ${i.name}`).join(', ');
+          this.say(`stashed ${res.deposited} stack(s) into ${res.chest?.name || 'chest'} (${summary})!`, { allowDuplicate: true });
+        } else {
+          this.say(res.reason || 'nothing extra to stash right now!', { allowDuplicate: true });
+        }
+      } else if (cmd === 'objective' || cmd === 'obj') {
+        if (arg1 && ['collect', 'build', 'store_loot', 'store', 'guard', 'scout', 'freeroam', 'follow', 'party'].includes(arg1.toLowerCase())) {
+          const objMode = arg1.toLowerCase() === 'store' ? 'store_loot' : arg1.toLowerCase();
+          this.mode = 'casual';
+          this.setCasualObjective(objMode, { title: `Manual objective: ${objMode}`, durationMs: 80000, announce: true });
+        } else if (arg1 === 'next' || arg1 === 'new') {
+          this.mode = 'casual';
+          this.currentObjective = null;
+          this.evaluateCasualObjective();
+        } else {
+          const obj = this.currentObjective;
+          this.say(
+            obj
+              ? `current objective: [${obj.mode}] ${obj.title} (type !objective next to roll a new one!)`
+              : `mode: ${this.mode} (switch to !mode casual so i make my own objectives!)`,
+            { allowDuplicate: true }
+          );
+        }
       } else if (cmd === 'mode' || cmd === 'modes') {
         if (!arg1) {
           this.say(`mode: ${this.mode} | all 10: follow, freeroam, collect, build, casual, guard, party, scout, quest, afk`);
@@ -755,12 +1054,15 @@ export class SteveBrain {
     const insideProtected = this.rules.checkProtected(status.position);
     const insideBuild = this.rules.checkApprovedBuild(status.position);
     const wildWoodCheck = this.rules.isSafeForWildWoodHarvest(status.position);
+    const stashable = this.bot.getStashableSlots({ keepBuildBlocks: true });
+    const nearestChest = this.rules.getNearestChest(status.position, 64);
     return {
       gamertag: status.gamertag,
       realmName: this.rules.data.realmName,
       ownerGamertag: this.rules.data.ownerGamertag,
       currentMode: this.mode,
       casualActivity: this.mode === 'casual' ? this.casualActivity : null,
+      currentObjective: this.mode === 'casual' ? this.currentObjective : null,
       position: status.position,
       health: status.health,
       hunger: status.hunger,
@@ -769,6 +1071,8 @@ export class SteveBrain {
       insideApprovedBuildZone: insideBuild?.name || null,
       safeForWildWoodHarvest: wildWoodCheck.safe,
       approvedBuildZones: this.rules.data.approvedBuildZones.map((z) => z.name),
+      nearestStorageChest: nearestChest,
+      stashableExcessStacks: stashable.length,
       activeBlueprint: { id: bp.id, name: bp.name, vibe: bp.vibe, progress: `${this.buildCursor}/${bp.blocks.length}` },
       blueprintCatalog: listBlueprints().map((b) => b.id),
       activeQuest: quest ? { id: quest.id, title: quest.title } : null,
@@ -826,23 +1130,24 @@ export class SteveBrain {
         'Suggest starting a fun co-op quest from availableQuests (like mob_patrol, loot_goblin, animal_ranch, wild_lumber, dance_party)!',
         'Drop a funny Minecraft gamer observation, hot take, or joke about your gear, hunger, or surroundings!',
         'Check your survivalProgress (missing tools/stations) and make a playful gamer remark about finishing your kit!',
-        'Decide whether to switch your casual activity (freeroam / follow / collect / guard / scout / party) and tell the squad what play youre making!',
+        'Pick your next self-directed objective (collect / build / store_loot / scout / follow / freeroam) in the "objective" field based on your inventory, nearestStorageChest, and activeBlueprint, and tell the squad what play youre making!',
       ];
       const angle = topics[Math.floor(Math.random() * topics.length)];
       const prompt =
         this.mode === 'casual'
-          ? `CASUAL FREE-WILL TICK. ${angle} Pick a fresh topic — DO NOT repeat anything in doNotRepeatTheseRecentLines.`
+          ? `CASUAL FREE-WILL OBJECTIVE TICK. ${angle} Pick a fresh topic — DO NOT repeat anything in doNotRepeatTheseRecentLines.`
           : `ACTIVE MODE: ${this.mode.toUpperCase()}. ${angle} Keep it short, hilarious gamer chat, and DO NOT repeat doNotRepeatTheseRecentLines.`;
 
       if (provider.mode === 'gemini') {
         const decision = await this.askGemini(provider, prompt);
-        if (this.mode === 'casual' && decision.mode && ['follow', 'freeroam', 'collect', 'guard', 'scout'].includes(decision.mode)) {
-          this.casualActivity = decision.mode;
-          if (decision.mode === 'follow' || decision.mode === 'guard') {
-            this.bot.followPlayer({ player: this.rules.data.ownerGamertag, stopRadius: 2.2 });
-          } else {
-            this.bot.followPlayer({ stop: true });
-          }
+        const pickedObj = decision.objective || decision.mode;
+        if (this.mode === 'casual' && pickedObj && ['collect', 'build', 'store_loot', 'guard', 'scout', 'freeroam', 'follow'].includes(pickedObj)) {
+          this.setCasualObjective(pickedObj, {
+            title: decision.thought || `AI-chosen ${pickedObj}`,
+            reason: 'Chosen by Gemini brain on casual tick',
+            durationMs: 75000,
+            announce: false,
+          });
           decision.action = decision.action === 'set_mode' ? 'none' : decision.action;
         }
         await this.executeDecision(this.rules.data.ownerGamertag, decision);
@@ -985,6 +1290,9 @@ export class SteveBrain {
           break;
         case 'collect_items':
           await this.bot.collectNearbyItems({ maxDistance: 12, maxItems: 5 });
+          break;
+        case 'store_loot':
+          await this.doStoreLootStep({ announce: false });
           break;
         default:
           break;
