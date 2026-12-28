@@ -41,8 +41,10 @@ const EMPTY_ITEM = {
 };
 
 const EDIBLE_FOOD_REGEX = /:(cooked_beef|beef|cooked_porkchop|porkchop|cooked_chicken|chicken|cooked_mutton|mutton|cooked_rabbit|rabbit|cooked_cod|cod|cooked_salmon|salmon|bread|apple|golden_apple|enchanted_golden_apple|golden_carrot|carrot|baked_potato|potato|pumpkin_pie|cookie|melon_slice|sweet_berries|glow_berries|beetroot|beetroot_soup|mushroom_stew|rabbit_stew|suspicious_stew|dried_kelp|honey_bottle|rotten_flesh|spider_eye|tropical_fish|chorus_fruit)$/;
+const PRO_BUILDING_BLOCK_REGEX = /:(stone_bricks|mossy_stone_bricks|cracked_stone_bricks|cobblestone|stone|andesite|diorite|granite|deepslate|cobbled_deepslate|polished_deepslate|deepslate_bricks|oak_planks|spruce_planks|birch_planks|jungle_planks|acacia_planks|dark_oak_planks|mangrove_planks|cherry_planks|planks|oak_log|spruce_log|birch_log|dark_oak_log|stripped_spruce_log|stripped_oak_log|log|log2|bricks|sandstone|oak_fence|spruce_fence)$/;
 const BUILDING_BLOCK_REGEX = /:(cobblestone|stone_bricks|mossy_stone_bricks|cracked_stone_bricks|stone|andesite|diorite|granite|deepslate|cobbled_deepslate|polished_deepslate|deepslate_bricks|oak_planks|spruce_planks|birch_planks|jungle_planks|acacia_planks|dark_oak_planks|mangrove_planks|cherry_planks|planks|oak_log|spruce_log|birch_log|dark_oak_log|stripped_spruce_log|stripped_oak_log|log|log2|bricks|sandstone|dirt|grass_block|glass|oak_fence|spruce_fence|torch|lantern)$/;
-const SUPPLY_RESOURCE_REGEX = /:(cobblestone|stone_bricks|stone|cobbled_deepslate|oak_planks|spruce_planks|birch_planks|dark_oak_planks|planks|oak_log|spruce_log|birch_log|dark_oak_log|log|log2|dirt|glass|torch|lantern|chest|crafting_table|furnace|wooden_door|spruce_door|oak_door|bed|cooked_beef|cooked_porkchop|cooked_chicken|bread|apple|baked_potato|golden_carrot|iron_pickaxe|diamond_pickaxe|stone_pickaxe|iron_axe|diamond_axe|stone_axe|iron_sword|diamond_sword)$/;
+const FURNITURE_STATION_REGEX = /:(crafting_table|furnace|blast_furnace|smoker|chest|barrel|bed|torch|lantern|glass|glass_pane|wooden_door|spruce_door|oak_door)$/;
+const SUPPLY_RESOURCE_REGEX = /:(cobblestone|stone_bricks|stone|cobbled_deepslate|oak_planks|spruce_planks|birch_planks|dark_oak_planks|planks|oak_log|spruce_log|birch_log|dark_oak_log|log|log2|dirt|glass|glass_pane|torch|lantern|chest|barrel|crafting_table|furnace|wooden_door|spruce_door|oak_door|bed|cooked_beef|cooked_porkchop|cooked_chicken|bread|apple|baked_potato|golden_carrot|iron_pickaxe|diamond_pickaxe|stone_pickaxe|iron_axe|diamond_axe|stone_axe|iron_sword|diamond_sword)$/;
 
 export function sanitizeMinecraftAscii(text) {
   return String(text || '')
@@ -1952,11 +1954,12 @@ export class BedrockRealmBot {
     const all = [...inv.hotbar, ...inv.backpack];
     const keepSlots = new Set();
 
-    // Always keep maps, edible food, cakes, totems, shields, torches/buckets
+    // Always keep maps, edible food, cakes, totems, shields, torches/buckets, and base furniture stations
     for (const item of all) {
       if (
         EDIBLE_FOOD_REGEX.test(item.name) ||
-        /:(filled_map|empty_map|cake|totem_of_undying|shield|water_bucket|bucket|torch|lantern)$/.test(item.name)
+        FURNITURE_STATION_REGEX.test(item.name) ||
+        /:(filled_map|empty_map|cake|totem_of_undying|shield|water_bucket|bucket)$/.test(item.name)
       ) {
         keepSlots.add(item.slot);
       }
@@ -2427,21 +2430,21 @@ export class BedrockRealmBot {
   }
 
   /**
-   * If Steve has building blocks in his backpack (9..35) but none in his hotbar (0..8),
-   * move OR swap a stack into his hotbar via item_stack_request so he can ALWAYS keep building!
+   * Ensure a specific item matching `regex` is in Steve's hotbar (0..8).
+   * If it is already in hotbar, returns its slot immediately; if it is in backpack (9..35),
+   * moves/swaps it into hotbar via item_stack_request!
    */
-  async ensureHotbarHasBuildingBlock() {
+  async ensureHotbarHasMatchingItem(regex) {
     const inv = this.getInventory();
-    const hotbarHas = inv.hotbar.some((i) => BUILDING_BLOCK_REGEX.test(i.name) || i.blockRuntimeId > 0);
-    if (hotbarHas) return { moved: false, reason: 'Hotbar already has building blocks.' };
+    const inHotbar = inv.hotbar.find((i) => regex.test(i.name));
+    if (inHotbar) return { found: true, slot: inHotbar.slot, item: inHotbar };
 
-    const bpBlock = inv.backpack.find((i) => BUILDING_BLOCK_REGEX.test(i.name) || i.blockRuntimeId > 0);
-    if (!bpBlock) return { moved: false, reason: 'No building blocks in backpack.' };
+    const inBackpack = inv.backpack.find((i) => regex.test(i.name));
+    if (!inBackpack) return { found: false };
 
-    const rawSrc = this.inventorySlots[bpBlock.slot];
-    if (!rawSrc) return { moved: false, reason: 'Source slot empty.' };
+    const rawSrc = this.inventorySlots[inBackpack.slot];
+    if (!rawSrc) return { found: false };
 
-    // 1. Prefer an empty hotbar slot
     let emptyHotbarSlot = -1;
     for (let s = 0; s < 9; s++) {
       if (!this.inventorySlots[s] || !this.inventorySlots[s].network_id) {
@@ -2453,7 +2456,7 @@ export class BedrockRealmBot {
     if (emptyHotbarSlot >= 0) {
       let resp = await this.sendStackPlaceAction({
         srcContainerId: 'hotbar_and_inventory',
-        srcSlot: bpBlock.slot,
+        srcSlot: inBackpack.slot,
         srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
         dstContainerId: 'hotbar_and_inventory',
         dstSlot: emptyHotbarSlot,
@@ -2463,7 +2466,7 @@ export class BedrockRealmBot {
       if (!resp || resp.status !== 'ok') {
         resp = await this.sendStackPlaceAction({
           srcContainerId: 'inventory',
-          srcSlot: bpBlock.slot,
+          srcSlot: inBackpack.slot,
           srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
           dstContainerId: 'hotbar',
           dstSlot: emptyHotbarSlot,
@@ -2473,26 +2476,32 @@ export class BedrockRealmBot {
       }
       if (resp && resp.status === 'ok') {
         this.inventorySlots[emptyHotbarSlot] = { ...rawSrc };
-        this.inventorySlots[bpBlock.slot] = null;
-        return { moved: true, item: bpBlock.name, slot: emptyHotbarSlot };
+        this.inventorySlots[inBackpack.slot] = null;
+        return { found: true, moved: true, slot: emptyHotbarSlot, item: this.formatItem(rawSrc) };
       }
     }
 
-    // 2. If all 9 hotbar slots are full, SWAP with a non-sword/non-food hotbar slot (prefer slot 8 -> 0)
+    // All 9 hotbar slots full -> swap with a non-sword/non-food hotbar slot (prefer dirt/junk/slot 8..0)
     let swapSlot = -1;
     for (let s = 8; s >= 0; s--) {
       const it = this.formatItem(this.inventorySlots[s]);
       if (!it) { swapSlot = s; break; }
-      if (!/(sword|pickaxe|axe|shovel)$/.test(it.name) && !EDIBLE_FOOD_REGEX.test(it.name)) {
-        swapSlot = s;
-        break;
+      if (/:(dirt|gravel|seeds|stick|rotten_flesh|egg)$/.test(it.name)) { swapSlot = s; break; }
+    }
+    if (swapSlot < 0) {
+      for (let s = 8; s >= 0; s--) {
+        const it = this.formatItem(this.inventorySlots[s]);
+        if (it && !/(sword|pickaxe|axe|shovel)$/.test(it.name) && !EDIBLE_FOOD_REGEX.test(it.name)) {
+          swapSlot = s;
+          break;
+        }
       }
     }
     if (swapSlot < 0) swapSlot = 8;
     const rawDst = this.inventorySlots[swapSlot];
     let resp = await this.sendStackSwapAction({
       srcContainerId: 'hotbar_and_inventory',
-      srcSlot: bpBlock.slot,
+      srcSlot: inBackpack.slot,
       srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
       dstContainerId: 'hotbar_and_inventory',
       dstSlot: swapSlot,
@@ -2501,7 +2510,7 @@ export class BedrockRealmBot {
     if (!resp || resp.status !== 'ok') {
       resp = await this.sendStackSwapAction({
         srcContainerId: 'inventory',
-        srcSlot: bpBlock.slot,
+        srcSlot: inBackpack.slot,
         srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
         dstContainerId: 'hotbar',
         dstSlot: swapSlot,
@@ -2510,10 +2519,22 @@ export class BedrockRealmBot {
     }
     if (resp && resp.status === 'ok') {
       this.inventorySlots[swapSlot] = { ...rawSrc };
-      this.inventorySlots[bpBlock.slot] = rawDst ? { ...rawDst } : null;
-      return { moved: true, swapped: true, item: bpBlock.name, slot: swapSlot };
+      this.inventorySlots[inBackpack.slot] = rawDst ? { ...rawDst } : null;
+      return { found: true, swapped: true, slot: swapSlot, item: this.formatItem(rawSrc) };
     }
-    return { moved: false, reason: 'Server rejected hotbar transfer/swap.' };
+    return { found: false };
+  }
+
+  /**
+   * If Steve has building blocks in his backpack (9..35) but none in his hotbar (0..8),
+   * move OR swap a stack into his hotbar (preferring real stone/wood blocks over dirt!).
+   */
+  async ensureHotbarHasBuildingBlock() {
+    const pro = await this.ensureHotbarHasMatchingItem(PRO_BUILDING_BLOCK_REGEX);
+    if (pro.found) return { moved: Boolean(pro.moved || pro.swapped), slot: pro.slot, item: pro.item?.name };
+    const any = await this.ensureHotbarHasMatchingItem(BUILDING_BLOCK_REGEX);
+    if (any.found) return { moved: Boolean(any.moved || any.swapped), slot: any.slot, item: any.item?.name };
+    return { moved: false, reason: 'No building blocks in inventory.' };
   }
 
   /**
@@ -2559,14 +2580,20 @@ export class BedrockRealmBot {
       const nonEmptyInChest = chestSlots.filter((s) => s && s.network_id && s.count).length;
       this.log(`withdrawResourcesFromChest: opened (${cx},${cy},${cz}) container_id=${srcContainerId} nonEmptySlots=${nonEmptyInChest}`);
 
-      // Prioritize building blocks first, then wood/stations/food/tools
+      // Prioritize: 0 = pro stone/wood building blocks, 1 = stations/furniture (crafting table, furnace, chest, bed, torch), 2 = food/tools, 3 = dirt (last resort!)
       const matchingSlots = [];
       for (let i = 0; i < chestSlots.length; i++) {
         const raw = chestSlots[i];
         if (!raw || !raw.network_id || !raw.count) continue;
         const name = this.resolveItemName(raw.network_id);
         if (!resourceRegex.test(name)) continue;
-        const priority = BUILDING_BLOCK_REGEX.test(name) ? 0 : 1;
+        const priority = PRO_BUILDING_BLOCK_REGEX.test(name)
+          ? 0
+          : FURNITURE_STATION_REGEX.test(name)
+            ? 1
+            : /:dirt$/.test(name)
+              ? 3
+              : 2;
         matchingSlots.push({ slot: i, raw, name, priority });
       }
       matchingSlots.sort((a, b) => a.priority - b.priority);
