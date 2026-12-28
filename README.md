@@ -70,6 +70,7 @@ Inspired by [Brictora](https://brictora.build/build/autofarm) and classic surviv
 | `!quest [list\|start <id>\|random\|done]` | Manage co-op quests |
 | `!quip` / `!joke` / `!idea` | Trigger a funny gamer quip or creative build pitch |
 | `!equip <sword\|axe\|pickaxe\|map\|blocks>` | Equip best matching hotbar item |
+| `!eat` / `!heal` / `!cake` | Eat hotbar food OR placed cakes nearby to restore hunger & regen HP (also runs automatically!) |
 | `!dance` / `!stop` | Instant crouch-spam dance / hold position |
 | `!protect <name> [radius]` | Lock down an area so the bot never modifies blocks there |
 | `!buildzone <name> [radius]` | Approve an open plains area for blueprint building |
@@ -185,6 +186,8 @@ ssh ubuntu@bedrock-bot-cloud "sudo docker logs -f --tail 40 bedrock-ai-bot"
 ## Technical Notes (Bedrock `1.26.x` Protocol)
 * **Player Simulation Handshake:** Modern Bedrock `1.26.x` Realms ignore movement/equipment until the client sends `serverbound_loading_screen` (`type: 1`, then `type: 2`) and `respawn` (`state: 2`) after join.
 * **Real Block Placement:** Uses the 3-step `player_action (start_item_use_on)` → `inventory_transaction (item_use / click_block)` with auto-probed ground `block_runtime_id` from `update_block` → `player_action (stop_item_use_on)`.
+* **Auto-Eat & Cake Support:** Automatically eats hand-held food (`item_use click_air` → `completed_using_item` → `item_release`) AND scans/right-clicks placed cakes around the bot's feet (or places a hotbar cake in safe zones) to restore hunger & regenerate HP.
+* **Classic Mojangles Chat Font:** Strips non-ASCII emojis/curly punctuation so Bedrock always renders bot chat in the normal thick Minecraft font (no thin Unicode fallback or `[?]` boxes).
 * **Pure-JS Cloud Networking:** Uses `jsp-raknet` + `werift` WebRTC NetherNet so Docker builds cleanly with `--ignore-scripts` and zero C++ toolchain needed.
 
 ---
