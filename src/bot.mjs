@@ -2044,6 +2044,52 @@ export class BedrockRealmBot {
   }
 
   /**
+   * Send a Bedrock 1.26.70 item_stack_request `swap` action (swaps two inventory slots even when hotbar is full!).
+   */
+  async sendStackSwapAction({ srcContainerId, srcSlot, srcStackId, dstContainerId, dstSlot, dstStackId }) {
+    const reqId = this.nextStackRequestId;
+    this.nextStackRequestId -= 2;
+    const respPromise = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingStackResponseResolvers.delete(reqId);
+        resolve(null);
+      }, 1500);
+      this.pendingStackResponseResolvers.set(reqId, (resp) => {
+        clearTimeout(timer);
+        resolve(resp);
+      });
+    });
+
+    this.client.queue('item_stack_request', {
+      requests: [
+        {
+          request_id: reqId,
+          actions: [
+            {
+              type_id: 'swap',
+              legacy_type_id: 2,
+              source: {
+                slot_type: { container_id: srcContainerId, dynamic_container_id: undefined },
+                slot: Number(srcSlot),
+                stack_id: Number(srcStackId || 0),
+              },
+              destination: {
+                slot_type: { container_id: dstContainerId, dynamic_container_id: undefined },
+                slot: Number(dstSlot),
+                stack_id: Number(dstStackId || 0),
+              },
+            },
+          ],
+          custom_names: [],
+          cause: 'chat_public',
+        },
+      ],
+    });
+
+    return respPromise;
+  }
+
+  /**
    * Scan the immediate 3x3x2 area around a center position (default: Steve's feet) to detect a real chest/barrel!
    * Immediately closes the chest after detection and returns its exact coordinates.
    */
@@ -2236,7 +2282,7 @@ export class BedrockRealmBot {
 
   /**
    * If Steve has building blocks in his backpack (9..35) but none in his hotbar (0..8),
-   * move a stack into an empty hotbar slot via item_stack_request so he can keep building!
+   * move OR swap a stack into his hotbar via item_stack_request so he can ALWAYS keep building!
    */
   async ensureHotbarHasBuildingBlock() {
     const inv = this.getInventory();
@@ -2246,6 +2292,10 @@ export class BedrockRealmBot {
     const bpBlock = inv.backpack.find((i) => BUILDING_BLOCK_REGEX.test(i.name) || i.blockRuntimeId > 0);
     if (!bpBlock) return { moved: false, reason: 'No building blocks in backpack.' };
 
+    const rawSrc = this.inventorySlots[bpBlock.slot];
+    if (!rawSrc) return { moved: false, reason: 'Source slot empty.' };
+
+    // 1. Prefer an empty hotbar slot
     let emptyHotbarSlot = -1;
     for (let s = 0; s < 9; s++) {
       if (!this.inventorySlots[s] || !this.inventorySlots[s].network_id) {
@@ -2253,37 +2303,71 @@ export class BedrockRealmBot {
         break;
       }
     }
-    if (emptyHotbarSlot < 0) return { moved: false, reason: 'Hotbar has no empty slot.' };
 
-    const rawSrc = this.inventorySlots[bpBlock.slot];
-    if (!rawSrc) return { moved: false, reason: 'Source slot empty.' };
-
-    let resp = await this.sendStackPlaceAction({
-      srcContainerId: 'hotbar_and_inventory',
-      srcSlot: bpBlock.slot,
-      srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
-      dstContainerId: 'hotbar_and_inventory',
-      dstSlot: emptyHotbarSlot,
-      dstStackId: 0,
-      count: rawSrc.count,
-    });
-    if (!resp || resp.status !== 'ok') {
-      resp = await this.sendStackPlaceAction({
-        srcContainerId: 'inventory',
+    if (emptyHotbarSlot >= 0) {
+      let resp = await this.sendStackPlaceAction({
+        srcContainerId: 'hotbar_and_inventory',
         srcSlot: bpBlock.slot,
         srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
-        dstContainerId: 'hotbar',
+        dstContainerId: 'hotbar_and_inventory',
         dstSlot: emptyHotbarSlot,
         dstStackId: 0,
         count: rawSrc.count,
       });
+      if (!resp || resp.status !== 'ok') {
+        resp = await this.sendStackPlaceAction({
+          srcContainerId: 'inventory',
+          srcSlot: bpBlock.slot,
+          srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
+          dstContainerId: 'hotbar',
+          dstSlot: emptyHotbarSlot,
+          dstStackId: 0,
+          count: rawSrc.count,
+        });
+      }
+      if (resp && resp.status === 'ok') {
+        this.inventorySlots[emptyHotbarSlot] = { ...rawSrc };
+        this.inventorySlots[bpBlock.slot] = null;
+        return { moved: true, item: bpBlock.name, slot: emptyHotbarSlot };
+      }
+    }
+
+    // 2. If all 9 hotbar slots are full, SWAP with a non-sword/non-food hotbar slot (prefer slot 8 -> 0)
+    let swapSlot = -1;
+    for (let s = 8; s >= 0; s--) {
+      const it = this.formatItem(this.inventorySlots[s]);
+      if (!it) { swapSlot = s; break; }
+      if (!/(sword|pickaxe|axe|shovel)$/.test(it.name) && !EDIBLE_FOOD_REGEX.test(it.name)) {
+        swapSlot = s;
+        break;
+      }
+    }
+    if (swapSlot < 0) swapSlot = 8;
+    const rawDst = this.inventorySlots[swapSlot];
+    let resp = await this.sendStackSwapAction({
+      srcContainerId: 'hotbar_and_inventory',
+      srcSlot: bpBlock.slot,
+      srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
+      dstContainerId: 'hotbar_and_inventory',
+      dstSlot: swapSlot,
+      dstStackId: rawDst?.has_stack_id ? Number(rawDst.stack_id) : 0,
+    });
+    if (!resp || resp.status !== 'ok') {
+      resp = await this.sendStackSwapAction({
+        srcContainerId: 'inventory',
+        srcSlot: bpBlock.slot,
+        srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
+        dstContainerId: 'hotbar',
+        dstSlot: swapSlot,
+        dstStackId: rawDst?.has_stack_id ? Number(rawDst.stack_id) : 0,
+      });
     }
     if (resp && resp.status === 'ok') {
-      this.inventorySlots[emptyHotbarSlot] = { ...rawSrc };
-      this.inventorySlots[bpBlock.slot] = null;
-      return { moved: true, item: bpBlock.name, slot: emptyHotbarSlot };
+      this.inventorySlots[swapSlot] = { ...rawSrc };
+      this.inventorySlots[bpBlock.slot] = rawDst ? { ...rawDst } : null;
+      return { moved: true, swapped: true, item: bpBlock.name, slot: swapSlot };
     }
-    return { moved: false, reason: 'Server rejected hotbar transfer.' };
+    return { moved: false, reason: 'Server rejected hotbar transfer/swap.' };
   }
 
   /**
@@ -2310,6 +2394,7 @@ export class BedrockRealmBot {
 
     const opened = await this.openContainerAt(cx, cy, cz, 2000);
     if (!opened) {
+      this.log(`withdrawResourcesFromChest: failed to open chest at (${cx},${cy},${cz})`);
       return {
         taken: 0,
         items: [],
@@ -2321,6 +2406,8 @@ export class BedrockRealmBot {
     try {
       const chestSlots = Array.isArray(opened.slots) ? opened.slots : [];
       const srcContainerId = opened.container_id || 'container';
+      const nonEmptyInChest = chestSlots.filter((s) => s && s.network_id && s.count).length;
+      this.log(`withdrawResourcesFromChest: opened (${cx},${cy},${cz}) container_id=${srcContainerId} nonEmptySlots=${nonEmptyInChest}`);
 
       // Prioritize building blocks first, then wood/stations/food/tools
       const matchingSlots = [];
