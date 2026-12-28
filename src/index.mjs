@@ -43,7 +43,7 @@ brain = new SteveBrain(bot, rules);
 
 const server = new McpServer({
   name: 'bedrock-realms-mcp',
-  version: '3.0.0',
+  version: '3.1.0',
 });
 
 function ok(data) {
@@ -230,6 +230,19 @@ server.tool(
       const idea = randomPick(BUILD_IDEAS);
       brain.say(idea, { allowDuplicate: true });
       return ok({ said: idea });
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_eat',
+  'Make the bot eat food from its hotbar (steak, bread, apple, etc.) OR eat slices from placed cakes nearby (or place & eat a held cake) to restore hunger and regenerate health!',
+  {},
+  async () => {
+    try {
+      return ok(await bot.eatAnyAvailableFood());
     } catch (err) {
       return fail(err);
     }
