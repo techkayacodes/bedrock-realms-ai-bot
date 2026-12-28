@@ -804,10 +804,19 @@ export class BedrockRealmBot {
       clearInterval(this.tickTimer);
       this.tickTimer = null;
     }
-    if (this.moveControl.walkTarget?.resolve) {
-      const r = this.moveControl.walkTarget.resolve;
+    this.cancelWalkTarget();
+  }
+
+  cancelWalkTarget() {
+    const t = this.moveControl.walkTarget;
+    if (t) {
       this.moveControl.walkTarget = null;
-      r({ arrived: false, position: this.position });
+      if (t.fallbackTimer) clearTimeout(t.fallbackTimer);
+      if (t.resolve) {
+        const r = t.resolve;
+        t.resolve = null;
+        r({ arrived: false, cancelled: true, distanceRemaining: 999, position: { ...this.position } });
+      }
     }
   }
 
@@ -826,12 +835,16 @@ export class BedrockRealmBot {
       const dist = Math.hypot(dx, dz);
       if (dist <= target.stopRadius || now >= target.deadlineMs) {
         const resolve = target.resolve;
+        if (target.fallbackTimer) clearTimeout(target.fallbackTimer);
+        target.resolve = null;
         this.moveControl.walkTarget = null;
-        resolve({
-          arrived: dist <= target.stopRadius,
-          distanceRemaining: Number(dist.toFixed(2)),
-          position: { ...this.position },
-        });
+        if (resolve) {
+          resolve({
+            arrived: dist <= target.stopRadius,
+            distanceRemaining: Number(dist.toFixed(2)),
+            position: { ...this.position },
+          });
+        }
       } else {
         this.rotation.yaw = normalizeAngle((Math.atan2(-dx, dz) * 180) / Math.PI);
         forward = 1;
@@ -1351,7 +1364,7 @@ export class BedrockRealmBot {
       case 'right': strafe = -1; break;
       default: throw new Error(`Unknown direction: ${direction}`);
     }
-    this.moveControl.walkTarget = null;
+    this.cancelWalkTarget();
     this.moveControl.followPlayer = null;
     this.moveControl.forward = forward;
     this.moveControl.strafe = strafe;
@@ -1380,15 +1393,33 @@ export class BedrockRealmBot {
       throw new Error('Provide either { x, z } coordinates or a nearby player name.');
     }
     const clampedMs = Math.max(500, Math.min(20000, maxDurationMs));
+    this.cancelWalkTarget();
     return new Promise((resolve) => {
-      this.moveControl.walkTarget = {
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        if (target.fallbackTimer) clearTimeout(target.fallbackTimer);
+        if (this.moveControl.walkTarget === target) this.moveControl.walkTarget = null;
+        resolve(val);
+      };
+      const target = {
         x: tx,
         z: tz,
         stopRadius: Math.max(0.5, stopRadius),
         sprint: Boolean(sprint),
         deadlineMs: Date.now() + clampedMs,
-        resolve,
+        resolve: finish,
+        fallbackTimer: setTimeout(() => {
+          finish({
+            arrived: false,
+            timedOut: true,
+            distanceRemaining: Number(Math.hypot(tx - this.position.x, tz - this.position.z).toFixed(2)),
+            position: { ...this.position },
+          });
+        }, clampedMs + 1500),
       };
+      this.moveControl.walkTarget = target;
     });
   }
 
@@ -1398,7 +1429,7 @@ export class BedrockRealmBot {
       this.moveControl.followPlayer = null;
       return { following: null };
     }
-    this.moveControl.walkTarget = null;
+    this.cancelWalkTarget();
     this.moveControl.followPlayer = {
       name: String(player),
       stopRadius: Math.max(1.2, stopRadius),
@@ -2151,6 +2182,7 @@ export class BedrockRealmBot {
 
     const opened = await this.openContainerAt(cx, cy, cz, 1800);
     if (!opened) {
+      this.log(`depositExcessToChest: failed to open chest "${chestPos.name || 'Chest'}" at (${cx},${cy},${cz}) from (${this.position.x.toFixed(1)},${this.position.y.toFixed(1)},${this.position.z.toFixed(1)})`);
       return {
         deposited: 0,
         items: [],
@@ -2162,6 +2194,7 @@ export class BedrockRealmBot {
     try {
       const chestSlots = Array.isArray(opened.slots) ? opened.slots : new Array(27).fill(null);
       const dstContainerId = opened.container_id || 'container';
+      this.log(`depositExcessToChest: opened "${chestPos.name || 'Chest'}" container_id=${dstContainerId} chestSlots=${chestSlots.length} stashable=${stashable.length}`);
 
       for (const item of stashable) {
         const rawSrc = this.inventorySlots[item.slot];
@@ -2212,11 +2245,15 @@ export class BedrockRealmBot {
             : { ...rawSrc };
           this.inventorySlots[item.slot] = null;
           await new Promise((r) => setTimeout(r, 90));
+        } else {
+          this.log(`depositExcessToChest: stack_request rejected for slot ${item.slot} (${item.name}) -> ${resp ? resp.status : 'timeout'}`);
         }
       }
     } finally {
       await this.closeOpenContainer();
     }
+
+    this.log(`depositExcessToChest: finished deposited=${depositedItems.length} stacks into "${chestPos.name || 'Chest'}"`);
 
     const res = {
       deposited: depositedItems.length,
