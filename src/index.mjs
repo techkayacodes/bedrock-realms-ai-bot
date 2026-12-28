@@ -44,7 +44,7 @@ brain = new SteveBrain(bot, rules);
 
 const server = new McpServer({
   name: 'bedrock-realms-mcp',
-  version: '4.0.0',
+  version: '5.0.0',
 });
 
 function ok(data) {
@@ -153,7 +153,7 @@ server.tool(
   'minecraft_add_build_zone',
   'Approve an empty plains area (outside all protected zones) where Steve is allowed to build useful structures like farms or shelters.',
   {
-    name: z.string().min(1).describe('Name of the approved build area (e.g. BigTowerPlains)'),
+    name: z.string().min(1).describe('Name of the approved build area (e.g. OpenPlains)'),
     player: z.string().optional().describe('Optional nearby player name to center the build zone on (defaults to bot position if x/z omitted)'),
     x: z.number().optional().describe('Center X coordinate'),
     y: z.number().optional().describe('Center Y coordinate'),
@@ -381,6 +381,54 @@ server.tool(
   async ({ reason }) => {
     try {
       return ok(await brain.runStrategistCycle(reason || 'mcp_tool_trigger', { force: true }));
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_craft_item',
+  'Craft a real item in Minecraft Bedrock 1.26.x (2x2 inventory grid anywhere for planks/sticks/crafting_table/torches, or 3x3 Crafting Table for tools, furnace, chest, shield, bed, door, armor, bread).',
+  {
+    item: z.string().min(1).describe('Item name to craft (e.g. planks, stick, crafting_table, stone_pickaxe, furnace, chest, shield, torch, bed, door)'),
+    count: z.number().int().min(1).max(16).optional().describe('Number of times to craft the recipe (default 1)'),
+  },
+  async ({ item, count }) => {
+    try {
+      return ok(await bot.craftItem(item, count ?? 1));
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_equip_armor',
+  'Equip the best available armor pieces (helmet, chestplate, leggings, boots) and optional offhand Shield/Totem from inventory.',
+  {
+    offhand: z.enum(['shield', 'totem', 'none']).optional().describe('Also equip shield or totem in offhand (default shield)'),
+  },
+  async ({ offhand }) => {
+    try {
+      const armor = await bot.equipArmor();
+      const off = offhand === 'none' ? null : await bot.equipOffhand(offhand || 'shield');
+      return ok({ armor, offhand: off });
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_use_item',
+  'Use an item in Minecraft Bedrock: eat food, equip armor/shield, place a torch/lantern, sleep in a nearby bed, or activate a held consumable/bucket/potion.',
+  {
+    item: z.string().min(1).describe('Item or action to use (food, torch, bed, shield, armor, potion, bucket, etc.)'),
+  },
+  async ({ item }) => {
+    try {
+      return ok(await bot.useItem(item));
     } catch (err) {
       return fail(err);
     }

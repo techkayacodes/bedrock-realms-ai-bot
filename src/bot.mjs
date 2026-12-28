@@ -115,9 +115,11 @@ export class BedrockRealmBot {
 
     // Item registry, recipe index, block runtime cache & inventory tracking
     this.itemIdToName = new Map();
-    this.recipesByOutput = new Map(); // output item name -> [{ networkId, type, inputs, outputs }]
+    this.recipesByOutput = new Map(); // output item name -> [{ networkId, type, width, height, inputs, outputCount, block }]
     this.knownBlockRuntimeIds = new Map(); // "x,y,z" -> block_runtime_id (from update_block)
     this.inventorySlots = new Array(36).fill(null); // 0..8 hotbar, 9..35 main inventory
+    this.armorSlots = new Array(4).fill(null); // 0=helmet, 1=chestplate, 2=leggings, 3=boots
+    this.offhandSlot = null;
     this.selectedHotbarSlot = 0;
 
     // Active movement / control state driven by 20Hz player_auth_input loop
@@ -335,20 +337,38 @@ export class BedrockRealmBot {
       });
 
       client.on('crafting_data', (packet) => {
-        const recipes = packet.recipes || [];
-        for (const entry of recipes) {
-          const r = entry?.recipe;
-          if (!r || !Array.isArray(r.output) || !r.output.length) continue;
-          const outName = this.resolveItemName(r.output[0]?.network_id);
-          if (!outName || outName === 'minecraft:air') continue;
-          if (!this.recipesByOutput.has(outName)) this.recipesByOutput.set(outName, []);
-          this.recipesByOutput.get(outName).push({
-            networkId: r.network_id,
-            type: entry.type,
-            block: r.block,
-            outputCount: r.output[0]?.count ?? 1,
-          });
+        const indexList = (list, kind) => {
+          for (const r of list || []) {
+            if (!r || !Array.isArray(r.output) || !r.output.length) continue;
+            const outName = this.resolveItemName(r.output[0]?.network_id);
+            if (!outName || outName === 'minecraft:air') continue;
+            if (!this.recipesByOutput.has(outName)) this.recipesByOutput.set(outName, []);
+            const inputs = (r.input || []).filter((ing) => ing && ing.type === 'valid' && ing.descriptor_type !== 'empty' && (ing.count ?? 1) > 0);
+            const width = kind === 'shaped' ? Number(r.width || 3) : Math.min(3, inputs.length);
+            const height = kind === 'shaped' ? Number(r.height || 3) : 1;
+            const fits2x2 = kind === 'shaped' ? width <= 2 && height <= 2 : inputs.length <= 4;
+            this.recipesByOutput.get(outName).push({
+              networkId: Number(r.network_id),
+              recipeId: r.recipe_id || '',
+              kind,
+              block: r.block || 'crafting_table',
+              width,
+              height,
+              fits2x2,
+              inputs,
+              outputCount: Number(r.output[0]?.count ?? 1),
+            });
+          }
+        };
+        indexList(packet.shaped_recipes, 'shaped');
+        indexList(packet.shapeless_recipes, 'shapeless');
+        // Legacy fallback if older protocol sends packet.recipes
+        if (Array.isArray(packet.recipes)) {
+          for (const entry of packet.recipes) {
+            if (entry?.recipe) indexList([entry.recipe], entry.type || 'shaped');
+          }
         }
+        this.log(`Indexed ${this.recipesByOutput.size} unique craftable Bedrock recipes from Realm`);
       });
 
       client.on('start_game', (packet) => {
@@ -458,13 +478,23 @@ export class BedrockRealmBot {
       };
 
       client.on('inventory_content', (packet) => {
+        const wid = packet.window_id;
+        const cid = packet.container?.container_id;
         if (isPlayerInventoryWindow(packet)) {
           const items = packet.input || [];
           this.inventorySlots = new Array(Math.max(36, items.length)).fill(null);
           for (let i = 0; i < items.length; i++) {
             this.inventorySlots[i] = items[i]?.network_id ? items[i] : null;
           }
-        } else if (this.openContainer && String(packet.window_id) === String(this.openContainer.window_id)) {
+        } else if (wid === 'armor' || wid === 120 || cid === 'armor') {
+          const items = packet.input || [];
+          for (let i = 0; i < 4; i++) {
+            this.armorSlots[i] = items[i]?.network_id ? items[i] : null;
+          }
+        } else if (wid === 'offhand' || wid === 119 || cid === 'offhand') {
+          const items = packet.input || [];
+          this.offhandSlot = items[0]?.network_id ? items[0] : null;
+        } else if (this.openContainer && String(wid) === String(this.openContainer.window_id)) {
           const items = packet.input || [];
           const incomingCid = packet.container?.container_id;
           // Bedrock sends default 0 ('anvil_input') in inventory_content for regular chests — preserve 'container'!
@@ -482,12 +512,21 @@ export class BedrockRealmBot {
       });
 
       client.on('inventory_slot', (packet) => {
+        const wid = packet.window_id;
+        const cid = packet.container?.container_id;
         if (isPlayerInventoryWindow(packet)) {
           const slot = Number(packet.slot);
           if (slot >= 0 && slot < 64) {
             this.inventorySlots[slot] = packet.item?.network_id ? packet.item : null;
           }
-        } else if (this.openContainer && String(packet.window_id) === String(this.openContainer.window_id)) {
+        } else if (wid === 'armor' || wid === 120 || cid === 'armor') {
+          const slot = Number(packet.slot);
+          if (slot >= 0 && slot < 4) {
+            this.armorSlots[slot] = packet.item?.network_id ? packet.item : null;
+          }
+        } else if (wid === 'offhand' || wid === 119 || cid === 'offhand') {
+          this.offhandSlot = packet.item?.network_id ? packet.item : null;
+        } else if (this.openContainer && String(wid) === String(this.openContainer.window_id)) {
           const slot = Number(packet.slot);
           if (slot >= 0 && slot < 128) {
             this.openContainer.slots[slot] = packet.item?.network_id ? packet.item : null;
@@ -2649,6 +2688,480 @@ export class BedrockRealmBot {
       items: takenItems,
       chest: { x: cx, y: cy, z: cz, name: chestPos.name || 'SupplyChest' },
     };
+  }
+
+  /**
+   * Match an inventory item name against a Bedrock RecipeIngredient (supports `name` AND `item_tag`!).
+   */
+  itemMatchesIngredient(itemName, ing) {
+    if (!itemName || !ing) return false;
+    if (ing.descriptor_type === 'name' && ing.name) {
+      return itemName === ing.name || itemName.endsWith(`:${ing.name.replace('minecraft:', '')}`);
+    }
+    if (ing.descriptor_type === 'item_tag' && ing.tag) {
+      const tag = String(ing.tag).toLowerCase();
+      if (tag.includes('planks')) return /_planks$|:planks$/.test(itemName);
+      if (tag.includes('logs') || tag.includes('wood')) return /_(log|wood|stem)$|:log2?$/.test(itemName);
+      if (tag.includes('stone_crafting_materials') || tag.includes('stone_tool_materials')) {
+        return /:(cobblestone|cobbled_deepslate|blackstone)$/.test(itemName);
+      }
+      if (tag.includes('coals')) return /:(coal|charcoal)$/.test(itemName);
+      if (tag.includes('wool')) return /wool$/.test(itemName);
+      const tail = tag.replace(/^minecraft:/, '');
+      return itemName.includes(tail);
+    }
+    return false;
+  }
+
+  /**
+   * Scan adjacent blocks for an existing crafting table (`window_type === 'workbench'`).
+   */
+  async findAdjacentCraftingTable(centerPos = null) {
+    this.ensureSpawned();
+    const pos = centerPos || this.position;
+    const fx = Math.floor(pos.x);
+    const fy = Math.floor(pos.y - 1.62);
+    const fz = Math.floor(pos.z);
+
+    const candidates = [];
+    for (const dy of [0, 1, -1]) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          const d2 = dx * dx + dz * dz + dy * dy * 2;
+          if (d2 > 5) continue;
+          candidates.push({ x: fx + dx, y: fy + dy, z: fz + dz, d2 });
+        }
+      }
+    }
+    candidates.sort((a, b) => a.d2 - b.d2);
+
+    for (const c of candidates) {
+      const opened = await this.openContainerAt(c.x, c.y, c.z, 320);
+      if (opened) {
+        if (opened.window_type === 'workbench') {
+          return { x: c.x, y: c.y, z: c.z, opened };
+        }
+        await this.closeOpenContainer();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * REAL Bedrock 1.26.70 Crafting Engine (`item_stack_request`: `craft_recipe` + `consume` + `place`)!
+   * Supports BOTH 2x2 inventory crafting (planks, crafting_table, stick, torch) anywhere
+   * AND 3x3 crafting table crafting (tools, sword, shield, armor, furnace, chest, bed, door, bread, etc.)!
+   */
+  async craftItem(targetQuery, times = 1) {
+    this.ensureSpawned();
+    const q = String(targetQuery || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+    if (!q) return { crafted: false, reason: 'Specify an item to craft (e.g. planks, stick, crafting_table, stone_pickaxe, furnace, chest, shield, torch).' };
+
+    // Resolve friendly aliases (e.g. "planks" -> oak_planks / spruce_planks matching what logs Steve holds!)
+    const candidateOutputs = [];
+    for (const [outName, list] of this.recipesByOutput.entries()) {
+      const short = outName.replace('minecraft:', '');
+      if (short === q || outName === q) candidateOutputs.unshift({ outName, list, exact: true });
+      else if (short.includes(q)) candidateOutputs.push({ outName, list, exact: false });
+    }
+    if (!candidateOutputs.length) {
+      return { crafted: false, reason: `No Bedrock recipe found matching "${targetQuery}" (${this.recipesByOutput.size} recipes indexed).` };
+    }
+
+    const craftTimes = Math.max(1, Math.min(16, Number(times) || 1));
+
+    // Find a recipe whose ingredients Steve ACTUALLY holds right now!
+    let chosen = null;
+    let chosenPlan = null;
+
+    for (const group of candidateOutputs) {
+      for (const recipe of group.list) {
+        if (recipe.block && recipe.block !== 'crafting_table') continue;
+        // Compute available consumption plan from current inventorySlots (0..35)
+        const tempCounts = this.inventorySlots.map((it) => (it?.network_id ? it.count : 0));
+        const consumeSteps = [];
+        let ok = true;
+
+        for (const ing of recipe.inputs) {
+          let need = (Number(ing.count) || 1) * craftTimes;
+          for (let s = 0; s < 36 && need > 0; s++) {
+            const raw = this.inventorySlots[s];
+            if (!raw || !raw.network_id || tempCounts[s] <= 0) continue;
+            const name = this.resolveItemName(raw.network_id);
+            if (!this.itemMatchesIngredient(name, ing)) continue;
+            const take = Math.min(tempCounts[s], need);
+            tempCounts[s] -= take;
+            need -= take;
+            const existingStep = consumeSteps.find((c) => c.slot === s);
+            if (existingStep) existingStep.count += take;
+            else consumeSteps.push({ slot: s, count: take, stackId: raw.has_stack_id ? Number(raw.stack_id) : 0 });
+          }
+          if (need > 0) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok && consumeSteps.length > 0) {
+          chosen = { outName: group.outName, recipe };
+          chosenPlan = consumeSteps;
+          break;
+        }
+      }
+      if (chosen) break;
+    }
+
+    if (!chosen) {
+      return {
+        crafted: false,
+        reason: `Not enough ingredients in inventory to craft ${craftTimes}x "${targetQuery}"!`,
+      };
+    }
+
+    // Find an empty slot for crafted output
+    let dstSlot = -1;
+    for (let s = 0; s < 36; s++) {
+      if (!this.inventorySlots[s] || !this.inventorySlots[s].network_id) {
+        dstSlot = s;
+        break;
+      }
+    }
+    if (dstSlot < 0) {
+      return { crafted: false, reason: 'Inventory is full — stash items in a chest before crafting!' };
+    }
+
+    // If recipe requires a 3x3 Crafting Table, open an adjacent table (or place one safely in Approved Build Zone!)
+    let openedWorkbench = false;
+    if (!chosen.recipe.fits2x2) {
+      const existingTable = await this.findAdjacentCraftingTable(this.position);
+      if (existingTable) {
+        openedWorkbench = true;
+      } else {
+        const tableItem = await this.ensureHotbarHasMatchingItem(/:crafting_table$/);
+        if (tableItem.found) {
+          const fx = Math.floor(this.position.x);
+          const fy = Math.floor(this.position.y - 1.62);
+          const fz = Math.floor(this.position.z);
+          for (const off of [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]) {
+            try {
+              const placed = await this.placeBlock({ x: fx + off.x, y: fy - 1, z: fz + off.z, face: 'up', slot: tableItem.slot });
+              if (placed.placed) {
+                const opened = await this.openContainerAt(placed.placedAt.x, placed.placedAt.y, placed.placedAt.z, 1500);
+                if (opened && opened.window_type === 'workbench') {
+                  openedWorkbench = true;
+                  break;
+                }
+              }
+            } catch { /* respect Protected Zones */ }
+          }
+        }
+      }
+      if (!openedWorkbench) {
+        return {
+          crafted: false,
+          needsCraftingTable: true,
+          reason: `Crafting "${chosen.outName.replace('minecraft:', '')}" requires a 3x3 Crafting Table nearby (stand right next to a crafting table and try again!).`,
+        };
+      }
+    }
+
+    try {
+      const reqId = this.nextStackRequestId;
+      this.nextStackRequestId -= 2;
+      const outTotal = Math.min(64, chosen.recipe.outputCount * craftTimes);
+
+      const actions = [
+        {
+          type_id: 'craft_recipe',
+          legacy_type_id: 10,
+          recipe_network_id: chosen.recipe.networkId,
+          times_crafted: craftTimes,
+        },
+        ...chosenPlan.map((c) => ({
+          type_id: 'consume',
+          legacy_type_id: 5,
+          count: c.count,
+          source: {
+            slot_type: { container_id: 'hotbar_and_inventory', dynamic_container_id: undefined },
+            slot: c.slot,
+            stack_id: c.stackId,
+          },
+        })),
+        {
+          type_id: 'place',
+          legacy_type_id: 1,
+          count: outTotal,
+          source: {
+            slot_type: { container_id: 'creative_output', dynamic_container_id: undefined },
+            slot: 50,
+            stack_id: reqId,
+          },
+          destination: {
+            slot_type: { container_id: 'hotbar_and_inventory', dynamic_container_id: undefined },
+            slot: dstSlot,
+            stack_id: 0,
+          },
+        },
+      ];
+
+      const respPromise = new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          this.pendingStackResponseResolvers.delete(reqId);
+          resolve(null);
+        }, 2000);
+        this.pendingStackResponseResolvers.set(reqId, (resp) => {
+          clearTimeout(timer);
+          resolve(resp);
+        });
+      });
+
+      this.client.queue('item_stack_request', {
+        requests: [{ request_id: reqId, actions, custom_names: [], cause: 'chat_public' }],
+      });
+
+      const resp = await respPromise;
+      this.log(`craftItem(${chosen.outName} x${outTotal}, netId=${chosen.recipe.networkId}) -> status=${resp?.status ?? 'timeout'}`);
+      if (resp && resp.status === 'ok') {
+        await new Promise((r) => setTimeout(r, 150));
+        return {
+          crafted: true,
+          item: chosen.outName.replace('minecraft:', ''),
+          count: outTotal,
+          usedWorkbench: openedWorkbench,
+        };
+      }
+      return {
+        crafted: false,
+        item: chosen.outName.replace('minecraft:', ''),
+        status: resp?.status ?? 'timeout',
+        reason: `Realm returned status=${resp?.status ?? 'timeout'} crafting ${chosen.outName.replace('minecraft:', '')}.`,
+      };
+    } finally {
+      if (openedWorkbench) await this.closeOpenContainer();
+    }
+  }
+
+  /**
+   * Equip the best armor pieces from inventory directly into Bedrock Armor slots (0=helmet, 1=chest, 2=legs, 3=boots)!
+   */
+  async equipArmor() {
+    this.ensureSpawned();
+    const tiers = ['netherite', 'diamond', 'iron', 'chainmail', 'golden', 'leather'];
+    const parts = [
+      { slot: 0, suffix: 'helmet' },
+      { slot: 1, suffix: 'chestplate' },
+      { slot: 2, suffix: 'leggings' },
+      { slot: 3, suffix: 'boots' },
+    ];
+    const inv = this.getInventory();
+    const all = [...inv.hotbar, ...inv.backpack];
+    const equipped = [];
+
+    for (const p of parts) {
+      const curName = this.formatItem(this.armorSlots[p.slot])?.name || '';
+      const curRank = tiers.findIndex((t) => curName.endsWith(`:${t}_${p.suffix}`));
+      for (let r = 0; r < tiers.length; r++) {
+        if (curRank >= 0 && r >= curRank) break; // already wearing equal or better armor!
+        const candidate = all.find((i) => i.name.endsWith(`:${tiers[r]}_${p.suffix}`));
+        if (!candidate) continue;
+        const rawSrc = this.inventorySlots[candidate.slot];
+        if (!rawSrc) continue;
+        const rawDst = this.armorSlots[p.slot];
+
+        const resp = rawDst
+          ? await this.sendStackSwapAction({
+              srcContainerId: 'hotbar_and_inventory',
+              srcSlot: candidate.slot,
+              srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
+              dstContainerId: 'armor',
+              dstSlot: p.slot,
+              dstStackId: rawDst.has_stack_id ? Number(rawDst.stack_id) : 0,
+            })
+          : await this.sendStackPlaceAction({
+              srcContainerId: 'hotbar_and_inventory',
+              srcSlot: candidate.slot,
+              srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
+              dstContainerId: 'armor',
+              dstSlot: p.slot,
+              dstStackId: 0,
+              count: 1,
+            });
+        if (resp && resp.status === 'ok') {
+          this.armorSlots[p.slot] = { ...rawSrc };
+          this.inventorySlots[candidate.slot] = rawDst ? { ...rawDst } : null;
+          equipped.push(candidate.name.replace('minecraft:', ''));
+          await new Promise((res) => setTimeout(res, 90));
+        }
+        break;
+      }
+    }
+    return { equippedCount: equipped.length, equipped };
+  }
+
+  /**
+   * Equip a Shield, Totem of Undying, or Map directly into Steve's Bedrock Offhand slot (container_id: 'offhand', slot 0)!
+   */
+  async equipOffhand(preferred = 'shield') {
+    this.ensureSpawned();
+    const order =
+      preferred === 'totem'
+        ? [/:totem_of_undying$/, /:shield$/, /:filled_map$/]
+        : [/:shield$/, /:totem_of_undying$/, /:filled_map$/];
+    const inv = this.getInventory();
+    const all = [...inv.hotbar, ...inv.backpack];
+    let match = null;
+    for (const rx of order) {
+      match = all.find((i) => rx.test(i.name));
+      if (match) break;
+    }
+    if (!match) return { equipped: false, reason: `No ${preferred} found in inventory.` };
+    const rawSrc = this.inventorySlots[match.slot];
+    if (!rawSrc) return { equipped: false, reason: 'Source slot empty.' };
+    const rawDst = this.offhandSlot;
+
+    const tryOffhandSlot = async (offhandSlotIdx) =>
+      rawDst
+        ? await this.sendStackSwapAction({
+            srcContainerId: 'hotbar_and_inventory',
+            srcSlot: match.slot,
+            srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
+            dstContainerId: 'offhand',
+            dstSlot: offhandSlotIdx,
+            dstStackId: rawDst.has_stack_id ? Number(rawDst.stack_id) : 0,
+          })
+        : await this.sendStackPlaceAction({
+            srcContainerId: 'hotbar_and_inventory',
+            srcSlot: match.slot,
+            srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
+            dstContainerId: 'offhand',
+            dstSlot: offhandSlotIdx,
+            dstStackId: 0,
+            count: 1,
+          });
+
+    // BDS 1.26.x uses slot 1 for the offhand UI container (fallback to 0 if needed)
+    let resp = await tryOffhandSlot(1);
+    if (!resp || resp.status !== 'ok') {
+      resp = await tryOffhandSlot(0);
+    }
+    if (resp && resp.status === 'ok') {
+      this.offhandSlot = { ...rawSrc };
+      this.inventorySlots[match.slot] = rawDst ? { ...rawDst } : null;
+      return { equipped: true, item: match.name.replace('minecraft:', '') };
+    }
+    return { equipped: false, status: resp?.status ?? 'timeout', reason: `Could not move ${match.name} to offhand.` };
+  }
+
+  /**
+   * Universal real item usage: eat food, put on armor, equip shield, place torch/lantern,
+   * click/sleep in a nearby bed, or use held consumable/bucket/potion/ender pearl!
+   */
+  async useItem(query = 'food') {
+    this.ensureSpawned();
+    const q = String(query || '').toLowerCase().trim();
+    if (!q || /food|eat|heal|cake|bread|steak|beef|apple/.test(q)) {
+      return { action: 'eat', ...(await this.eatAnyAvailableFood()) };
+    }
+    if (/armor|helmet|chestplate|leggings|boots/.test(q)) {
+      return { action: 'equip_armor', ...(await this.equipArmor()) };
+    }
+    if (/shield|totem|offhand/.test(q)) {
+      return { action: 'equip_offhand', ...(await this.equipOffhand(q.includes('totem') ? 'totem' : 'shield')) };
+    }
+    if (/torch|lantern|light/.test(q)) {
+      const found = await this.ensureHotbarHasMatchingItem(/:(torch|lantern|soul_lantern)$/);
+      if (!found.found) return { used: false, reason: 'No torches or lanterns in inventory!' };
+      const fx = Math.floor(this.position.x);
+      const fy = Math.floor(this.position.y - 1.62);
+      const fz = Math.floor(this.position.z);
+      for (const off of [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]) {
+        try {
+          const res = await this.placeBlock({ x: fx + off.x, y: fy - 1, z: fz + off.z, face: 'up', slot: found.slot });
+          if (res.placed) return { used: true, action: 'place_torch', placedAt: res.placedAt };
+        } catch { /* respect Protected Zones */ }
+      }
+      return { used: false, reason: 'Could not place torch here (inside Protected Zone or blocked).' };
+    }
+    if (/bed|sleep/.test(q)) {
+      // Right-click adjacent blocks with safe slot to sleep in a nearby bed & set spawn!
+      const fx = Math.floor(this.position.x);
+      const fy = Math.floor(this.position.y - 1.62);
+      const fz = Math.floor(this.position.z);
+      const safeSlot = this.selectSafeInteractSlot();
+      const heldRaw = this.inventorySlots[safeSlot] || EMPTY_ITEM;
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          const bp = { x: fx + dx, y: fy, z: fz + dz };
+          this.client.queue('inventory_transaction', {
+            transaction: {
+              legacy: { legacy_request_id: 0 },
+              transaction_type: 'item_use',
+              actions: [],
+              transaction_data: {
+                action_type: 'click_block',
+                trigger_type: 'player_input',
+                block_position: bp,
+                face: 1,
+                hotbar_slot: safeSlot,
+                hand: 'main_hand',
+                held_item: heldRaw,
+                player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+                click_pos: { x: 0.5, y: 0.5, z: 0.5 },
+                block_runtime_id: this.knownBlockRuntimeIds.get(`${bp.x},${bp.y},${bp.z}`) ?? 0,
+                client_prediction: 'success',
+                client_cooldown_state: 'off',
+              },
+            },
+          });
+        }
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      return { used: true, action: 'sleep_attempt', note: 'Interacted with nearby bed blocks to sleep/set spawn.' };
+    }
+
+    // Generic held item use (potion, honey_bottle, milk, ender_pearl, snowball, bow, bucket, etc.)
+    const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const found = await this.ensureHotbarHasMatchingItem(rx);
+    if (!found.found) return { used: false, reason: `No item matching "${query}" in inventory.` };
+    this.selectHotbarSlot(found.slot);
+    await new Promise((r) => setTimeout(r, 80));
+    const heldRaw = this.inventorySlots[found.slot] || EMPTY_ITEM;
+    this.client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 },
+        transaction_type: 'item_use',
+        actions: [],
+        transaction_data: {
+          action_type: 'click_air',
+          trigger_type: 'unknown',
+          block_position: { x: 0, y: 0, z: 0 },
+          face: 255,
+          hotbar_slot: found.slot,
+          hand: 'main_hand',
+          held_item: heldRaw,
+          player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+          click_pos: { x: 0, y: 0, z: 0 },
+          block_runtime_id: 0,
+          client_prediction: 'failure',
+          client_cooldown_state: 'off',
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    this.client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 },
+        transaction_type: 'item_release',
+        actions: [],
+        transaction_data: {
+          action_type: 'release',
+          hotbar_slot: found.slot,
+          held_item: this.inventorySlots[found.slot] || EMPTY_ITEM,
+          head_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+          hand: 'main_hand',
+        },
+      },
+    });
+    return { used: true, action: 'use_held_item', item: found.item?.name?.replace('minecraft:', '') || query };
   }
 
   findPlayer(name) {

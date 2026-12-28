@@ -256,6 +256,7 @@ tags: [steve-second-brain, minecraft, dashboard]
 - [[Danger-Zones]] — Recorded death pits & ravines Steve avoids (${this.state.dangerZones.length} active)
 - [[Survival-Journal]] — Live survival diary (${this.state.journal.length} entries)
 - [[Lessons-Learned]] — Strategic self-corrections (${this.state.lessons.length} lessons)
+- [[Survival-Guide]] — Complete Minecraft Bedrock 6-stage progression & crafting playbook
 
 ## Latest Strategic Plan
 ${this.state.lastPlan
@@ -376,6 +377,39 @@ ${this.state.lastPlan
       `---\ntype: lessons\ntags: [lessons, strategy, second-brain]\nupdated: ${nowIso()}\n---\n# Strategic Lessons Learned\n\nBack to [[index]] · Feeds into [[Survival-Journal]] and [[Danger-Zones]].\n\n${lessonRows}\n`,
       'utf8'
     );
+
+    // 7. Survival-Guide.md (Complete Minecraft Bedrock Survival & Crafting Knowledge Hub!)
+    const guideFile = path.join(this.dir, 'Survival-Guide.md');
+    if (!fs.existsSync(guideFile)) {
+      fs.writeFileSync(
+        guideFile,
+        `---
+type: knowledge
+edition: Bedrock Edition
+tags: [survival-guide, crafting, progression, second-brain]
+updated: ${nowIso()}
+---
+# Minecraft Bedrock Survival & Crafting Guide
+
+Back to [[index]] · Connected to [[Steve-Cabin]], [[Locations]], and [[Lessons-Learned]].
+
+## 6-Stage Autonomous Progression State Machine
+1. **STATE 0 — BOOTSTRAP:** Wild logs (far from Homebase) -> planks -> crafting table -> sticks -> wooden pickaxe.
+2. **STATE 1 — STONE & SHELTER:** Mine 20 cobblestone -> stone pickaxe, axe, sword, furnace -> 3 wool + planks for bed -> lit shelter (solid floor, door, torches, 4 corner bays).
+3. **STATE 2 — IRON AGE:** Mine/smelt 24+ iron -> **Bedrock Shield** (1 iron ingot + 6 planks in offhand!), iron pickaxe, bucket, full iron armor, flint & steel.
+4. **STATE 3 — DIAMOND & OBSIDIAN:** Deep mine at \`Y = -57/-58\` -> 5+ diamonds -> diamond pickaxe + enchanting table (15 bookshelves) + 10 obsidian.
+5. **STATE 4 — NETHER EXPEDITION:** Build 4x5 Nether portal -> gather blaze rods & ender pearls -> craft Eyes of Ender & brewing stand.
+6. **STATE 5 — STRONGHOLD & END:** Locate stronghold -> fill End Portal -> defeat Ender Dragon -> Elytra & Shulker Boxes.
+
+## Bedrock Edition Rules
+- **Combat:** No Java attack-cooldown penalty — rapid sword swings work great; keep a **Shield** in offhand!
+- **Shield Recipe (Bedrock):** 1 Iron Ingot (top-middle) + 6 Wooden Planks.
+- **Sustainable Farms:** Keep farmland within 4 blocks of a water source, fenced and lit with torches.
+- **Safety Invariants:** Never dig straight down under feet, never break Protected Zones, keep food >= 14 before combat.
+`,
+        'utf8'
+      );
+    }
 
     // Keep botLink referenced cleanly without lint warnings
     void botLink;

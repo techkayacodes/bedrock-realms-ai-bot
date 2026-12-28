@@ -13,22 +13,24 @@ flowchart LR
     U["You in Minecraft Bedrock Realm"] <-->|"Live Chat, Movement, Combat, Building"| R["Mojang Bedrock Realm (1.26.70 NetherNet)"]
     R <-->|"bedrock-protocol + Xbox Live OAuth"| B["BedrockRealmBot (src/bot.mjs)"]
     B <-->|"Protected Zones & Wild-Wood Buffer"| S["WorldRules (src/rules.mjs)"]
-    B <-->|"10 Modes, 10 Blueprints, 8 Quests, Quips"| AI["Autonomous Gamer Brain (src/brain.mjs)"]
+    B <-->|"11 Modes, 18 Blueprints, Crafting, Quests"| AI["Autonomous Gamer Brain (src/brain.mjs)"]
     AI <-->|"Hybrid: Gemini Flash-Lite + Claude Sonnet / OpenAI"| LLM["Gemini / Claude / OpenAI / Ollama"]
     AI <-->|"Obsidian Markdown Vault & Danger-Zones"| MEM["Second Brain (memory/*.md)"]
-    MCP["Antigravity / Claude MCP Client"] -.->|"Option A: Local Stdio MCP - 38 tools"| B
+    MCP["Antigravity / Claude MCP Client"] -.->|"Option A: Local Stdio MCP - 41 tools"| B
     CLOUD["Oracle Cloud Always Free VM + Docker + Tailscale"] -.->|"Option B: 24/7 Cloud Daemon"| B
 ```
 
 ---
 
-## Features (v4.0.0 — Hybrid Brain + Obsidian Second Brain!)
+## Features (v5.0.0 — Full Bedrock Crafting, Armor/Shield Equipping, 6-Stage Survival AI & Priority Member Chat!)
 
-### Hybrid 2-Tier AI Brain & Obsidian Second Brain (`memory/*.md`)
-* **Tier 1 (Fast Gamer Banter):** Uses free **Gemini Flash-Lite** for instant chat replies & quips — with seamless failover to **Claude Haiku (`claude-haiku-5-5`)** or **OpenAI (`gpt-5-nano`)** if free tier ever hiccups.
-* **Tier 2 (Deep Strategist):** Runs **Claude Sonnet (`claude-sonnet-5-5` / `claude-sonnet-5-6`)** or **OpenAI (`gpt-5-mini`)** every ~3 minutes (with Anthropic prompt caching, paused completely at \$0 when nobody is online!) + on death/stuck recovery to read Steve's Obsidian memory vault and pick the smartest multi-step survival objective.
-* **Obsidian Second Brain (`memory/*.md`):** Automatically writes interconnected Markdown notes with YAML frontmatter & `[[wikilinks]]` (`index.md`, `Players.md`, `<Player>.md`, `Locations.md`, `Steve-Cabin.md`, `Danger-Zones.md`, `Survival-Journal.md`, `Lessons-Learned.md`) — open the folder directly in Obsidian to view Steve's live **Graph View**!
-* **Automatic Danger-Zone / Ravine Avoidance:** Logs exact coordinates of every death into `Danger-Zones.md` and actively steers Steve away from past death pits.
+### Hybrid 2-Tier AI Brain, Natural Play & Obsidian Second Brain (`memory/*.md`)
+* **Top-Priority Squad Chat (No `!` Needed):** Every chat message from squad members is queued with top priority (never dropped while wandering or bantering!), immediately preempts background ambient chatter, and routes through **Claude Sonnet (`claude-sonnet-5-5`)** to execute real in-game actions from plain English (*"follow Player2"*, *"craft a stone pickaxe"*, *"put on your armor and shield"*, *"build a starter shelter here"*).
+* **Real Bedrock Crafting, Armor, Offhand Shield & Item Usage:** Indexes live Bedrock `1.26.70` `crafting_data` recipes directly from your Realm! Crafts items in 2×2 inventory grid anywhere or opens/places a 3×3 Crafting Table via real `item_stack_request` (`craft_recipe` + `consume` + `place`), equips best armor sets (`armor` container) + Shield/Totem (`offhand` container), places torches, sleeps in nearby beds, and eats food automatically.
+* **6-Stage Official Survival Progression:** Follows the full Day-1-to-Endgame progression (Wood → Stone Tools & Shelter → Iron Gear & Shield → Diamonds at `Y=-57` → Nether & Brewing → Endgame), persisted in `memory/Survival-Guide.md`.
+* **Tier 1 (Fast Banter) + Tier 2 (Deep Strategist):** Uses free **Gemini Flash-Lite** for casual ambient banter (with failover to **Claude Haiku 5.5**) and **Claude Sonnet 5.5** (with Anthropic prompt caching, paused at \$0 when nobody is online!) for strategic planning and member action execution.
+* **Obsidian Second Brain (`memory/*.md`):** Automatically writes interconnected Markdown notes with YAML frontmatter & `[[wikilinks]]` (`index.md`, `Survival-Guide.md`, `Players.md`, `<Player>.md`, `Locations.md`, `Steve-Cabin.md`, `Danger-Zones.md`, `Survival-Journal.md`, `Lessons-Learned.md`) — open the folder directly in Obsidian to view Steve's live **Graph View**!
+* **Automatic Danger-Zone / Ravine Avoidance:** Logs exact coordinates of every death into `Danger-Zones.md` and actively steers away from past death pits.
 
 ### 11 Autonomous Behavior Modes
 Switch modes right inside Minecraft chat (`!mode <name>`), in plain English (*"yo switch to guard mode"*), or via MCP (`minecraft_set_mode`):
@@ -47,19 +49,11 @@ Switch modes right inside Minecraft chat (`!mode <name>`), in plain English (*"y
 | **`quest`** | `!mode quest` | Runs the active co-op adventure with you |
 | **`afk`** | `!mode afk` | Parks safely, crouches, and stays quiet until spoken to |
 
-### 11 Real Buildable Blueprints (`!blueprint` / `!buildhere <name>` / `!mybase`)
-Inspired by [Brictora](https://brictora.build/build/autofarm) and classic survival builds — **every block placement is checked against your Protected Zones & Approved Build Zones**:
-* `steve_base` — Steve's Personal 7×7 Survival Cabin (corner timber pillars, front doorway, side/back windows, roof trim)
-* `brictora_autofarm` — 9×5 water-flush AutoFarm retaining walls & corner trim with open eastern flush outlet
-* `brictora_autofarm_tier2` — Elevated Tier-2 waterfall crop terrace
-* `sugarcane_autofarm` — Compact observer + piston auto sugar cane farm housing
-* `survival_outpost` — Cozy 5×5 stone & wood survival shack with doorway
-* `watch_post` — 3×3 lookout guard tower
-* `campfire_lounge` — 5×5 open-air squad seating ring & corner torch pedestals
-* `mini_storage_barn` — 7×5 cobble & spruce warehouse shell for double chests
-* `animal_pen` — 7×7 fenced pasture pen with corner posts
-* `bridge_span` — 9×3 cobblestone & spruce railing bridge deck
-* `beacon_monument` — 5×5 stepped pyramid landmark / squad pedestal
+### 18 Real Buildable Blueprints (`!blueprint` / `!buildhere <name>` / `!mybase`)
+Complete furnished structures with full solid floors, entryways/doors, windows, roof trim, and **dedicated interior corner bays** for Crafting Tables, Furnaces, Chests (auto-registered!), Beds, and Torches — **every block placement is checked against your Protected Zones & Approved Build Zones**:
+* **Survival Bases & Furnished Structures:** `steve_base` (9×9 furnished survival cabin), `starter_shelter` (7×5×7 Day-1 furnished shelter), `cozy_cabin` (9×9 warm cabin), `blacksmith_workshop` (9×7 stone & furnace forge), `watchtower_keep` (5×5 multi-story lookout tower)
+* **Functional Modules:** `storage_module` (4-bay chest wall), `enchanting_room` (5×5 room with 15 bookshelves & clear air ring), `nether_portal` (4×5 obsidian frame), `survival_outpost`, `watch_post`, `campfire_lounge`, `mini_storage_barn`, `animal_pen`, `bridge_span`, `beacon_monument`
+* **Optional Farm Builds (only when requested):** `brictora_autofarm`, `brictora_autofarm_tier2`, `sugarcane_autofarm`
 
 ### 8 Interactive Co-Op Quests (`!quest list` / `!quest start <id>` / `!quest random`)
 `autofarm` · `full_gear` · `mob_patrol` · `loot_goblin` · `plains_outpost` · `wild_lumber` · `animal_ranch` · `dance_party`
@@ -73,6 +67,9 @@ Inspired by [Brictora](https://brictora.build/build/autofarm) and classic surviv
 | Command | Action |
 | :--- | :--- |
 | `!help` | Show quick command summary |
+| `!craft <item> [count]` | Craft an item using real Bedrock `1.26.x` recipes (2×2 anywhere or 3×3 Crafting Table) |
+| `!armor` / `!shield` | Equip best armor set + Shield/Totem in offhand |
+| `!use <item>` / `!torch` / `!sleep` | Use food/potion/bucket, place a torch, or click/sleep in a nearby bed |
 | `!mode [name]` | Check or switch between all 11 modes |
 | `!think` / `!plan` | Trigger an immediate **Claude Sonnet / Strategist** deep thinking cycle & save to Obsidian |
 | `!memory` / `!note <text>` / `!danger` | Inspect Steve's Obsidian Second Brain, add a journal note, or view auto-avoided death zones |
@@ -152,7 +149,7 @@ Add to `~/.gemini/config/mcp_config.json` (Antigravity) or `claude_desktop_confi
   }
 }
 ```
-Exposes **38 MCP tools** (`minecraft_connect`, `minecraft_set_mode`, `minecraft_read_memory`, `minecraft_strategize`, `minecraft_build_own_base`, `minecraft_set_supply_chest`, `minecraft_restock_from_chest`, `minecraft_set_chest`, `minecraft_store_inventory`, `minecraft_eat`, `minecraft_quest_control`, `minecraft_emote`, `minecraft_equip_best`, `minecraft_place_block`, `minecraft_dig_block`, `minecraft_get_inventory`, `minecraft_add_protected_zone`, `minecraft_add_build_zone`, `minecraft_set_blueprint`, etc.).
+Exposes **41 MCP tools** (`minecraft_connect`, `minecraft_craft_item`, `minecraft_equip_armor`, `minecraft_use_item`, `minecraft_set_mode`, `minecraft_read_memory`, `minecraft_strategize`, `minecraft_build_own_base`, `minecraft_set_supply_chest`, `minecraft_restock_from_chest`, `minecraft_set_chest`, `minecraft_store_inventory`, `minecraft_eat`, `minecraft_quest_control`, `minecraft_emote`, `minecraft_equip_best`, `minecraft_place_block`, `minecraft_dig_block`, `minecraft_get_inventory`, `minecraft_add_protected_zone`, `minecraft_add_build_zone`, `minecraft_set_blueprint`, etc.).
 
 ---
 

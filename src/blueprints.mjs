@@ -405,6 +405,105 @@ export const BLUEPRINTS = {
       { dx: 0, dy: 3, dz: 4, tag: 'wall' }, { dx: 2, dy: 3, dz: 4, tag: 'wall' }, { dx: 4, dy: 3, dz: 4, tag: 'wall' },
     ],
   },
+
+  starter_shelter: {
+    id: 'starter_shelter',
+    name: 'Spec Starter Shelter (7x5x7 Furnished)',
+    category: 'base',
+    inspirationUrl: 'https://www.minecraft.net/en-us/minecraft-tips-for-beginners',
+    vibe: '7x5x7 enclosed survival shelter with solid floor, roof cap, front door, crafting table, furnace, double chest, bed, and 4 interior wall torches',
+    dimensions: { width: 7, depth: 7, height: 5 },
+    materialsNeeded: { cobblestone: 96, planks: 48, wooden_door: 1, bed: 1, crafting_table: 1, furnace: 1, chest: 2, torch: 4 },
+    blocks: [
+      // dy=0: Full solid 7x7 floor
+      ...Array.from({ length: 7 }, (_, dz) =>
+        Array.from({ length: 7 }, (_, dx) => ({ dx, dy: 0, dz, tag: dx === 0 || dx === 6 || dz === 0 || dz === 6 ? 'wall' : 'wood' }))
+      ).flat(),
+      // dy=1..3: Perimeter walls leaving doorway at (3, 1..2, 0)
+      ...[1, 2, 3].flatMap((dy) => {
+        const ring = [];
+        for (let dx = 0; dx <= 6; dx++) {
+          if (!(dx === 3 && (dy === 1 || dy === 2))) ring.push({ dx, dy, dz: 0, tag: dx === 0 || dx === 6 ? 'trim' : 'wall' });
+          ring.push({ dx, dy, dz: 6, tag: dx === 0 || dx === 6 ? 'trim' : 'wall' });
+        }
+        for (let dz = 1; dz <= 5; dz++) {
+          ring.push({ dx: 0, dy, dz, tag: 'wall' });
+          ring.push({ dx: 6, dy, dz, tag: 'wall' });
+        }
+        return ring;
+      }),
+      // Door + Interior stations on top of floor (dy=1) + corner torches (dy=3)
+      { dx: 3, dy: 1, dz: 0, tag: 'door', optional: true },
+      { dx: 1, dy: 1, dz: 5, tag: 'crafting_table', optional: true },
+      { dx: 2, dy: 1, dz: 5, tag: 'furnace', optional: true },
+      { dx: 4, dy: 1, dz: 5, tag: 'chest', optional: true },
+      { dx: 5, dy: 1, dz: 5, tag: 'chest', optional: true },
+      { dx: 1, dy: 1, dz: 2, tag: 'bed', optional: true },
+      { dx: 1, dy: 2, dz: 1, tag: 'light', optional: true },
+      { dx: 5, dy: 2, dz: 1, tag: 'light', optional: true },
+      // dy=4: Roof perimeter cap
+      ...[0, 1, 2, 3, 4, 5, 6].map((dx) => ({ dx, dy: 4, dz: 0, tag: 'wall' })),
+      ...[0, 1, 2, 3, 4, 5, 6].map((dx) => ({ dx, dy: 4, dz: 6, tag: 'wall' })),
+      ...[1, 2, 3, 4, 5].map((dz) => ({ dx: 0, dy: 4, dz, tag: 'wall' })),
+      ...[1, 2, 3, 4, 5].map((dz) => ({ dx: 6, dy: 4, dz, tag: 'wall' })),
+    ],
+  },
+
+  nether_portal: {
+    id: 'nether_portal',
+    name: 'Nether Portal Frame (4x5)',
+    category: 'endgame',
+    inspirationUrl: 'https://www.minecraft.net/en-us/minecraft-tips-for-beginners',
+    vibe: 'standard 10-obsidian 4x5 Nether portal frame ready to ignite with flint and steel',
+    dimensions: { width: 4, depth: 1, height: 5 },
+    materialsNeeded: { obsidian: 10, flint_and_steel: 1 },
+    blocks: [
+      { dx: 1, dy: 0, dz: 0, tag: 'obsidian' }, { dx: 2, dy: 0, dz: 0, tag: 'obsidian' },
+      { dx: 0, dy: 1, dz: 0, tag: 'obsidian' }, { dx: 3, dy: 1, dz: 0, tag: 'obsidian' },
+      { dx: 0, dy: 2, dz: 0, tag: 'obsidian' }, { dx: 3, dy: 2, dz: 0, tag: 'obsidian' },
+      { dx: 0, dy: 3, dz: 0, tag: 'obsidian' }, { dx: 3, dy: 3, dz: 0, tag: 'obsidian' },
+      { dx: 1, dy: 4, dz: 0, tag: 'obsidian' }, { dx: 2, dy: 4, dz: 0, tag: 'obsidian' },
+    ],
+  },
+
+  storage_module: {
+    id: 'storage_module',
+    name: '4-Bay Double Chest Storage Wall',
+    category: 'storage',
+    inspirationUrl: 'https://www.minecraft.net/en-us/minecraft-tips-for-beginners',
+    vibe: '4-wide stacked storage chest bay with stone backdrop for organized survival loot',
+    dimensions: { width: 6, depth: 2, height: 3 },
+    materialsNeeded: { stone_bricks: 18, chest: 8, torch: 2 },
+    blocks: [
+      { dx: 0, dy: 0, dz: 0, tag: 'trim' }, { dx: 1, dy: 0, dz: 0, tag: 'wall' }, { dx: 2, dy: 0, dz: 0, tag: 'wall' }, { dx: 3, dy: 0, dz: 0, tag: 'wall' }, { dx: 4, dy: 0, dz: 0, tag: 'wall' }, { dx: 5, dy: 0, dz: 0, tag: 'trim' },
+      { dx: 1, dy: 0, dz: 1, tag: 'chest', optional: true }, { dx: 2, dy: 0, dz: 1, tag: 'chest', optional: true }, { dx: 3, dy: 0, dz: 1, tag: 'chest', optional: true }, { dx: 4, dy: 0, dz: 1, tag: 'chest', optional: true },
+      { dx: 0, dy: 1, dz: 0, tag: 'trim' }, { dx: 1, dy: 1, dz: 0, tag: 'wall' }, { dx: 2, dy: 1, dz: 0, tag: 'wall' }, { dx: 3, dy: 1, dz: 0, tag: 'wall' }, { dx: 4, dy: 1, dz: 0, tag: 'wall' }, { dx: 5, dy: 1, dz: 0, tag: 'trim' },
+      { dx: 1, dy: 1, dz: 1, tag: 'chest', optional: true }, { dx: 2, dy: 1, dz: 1, tag: 'chest', optional: true }, { dx: 3, dy: 1, dz: 1, tag: 'chest', optional: true }, { dx: 4, dy: 1, dz: 1, tag: 'chest', optional: true },
+      { dx: 0, dy: 2, dz: 0, tag: 'light', optional: true }, { dx: 5, dy: 2, dz: 0, tag: 'light', optional: true },
+    ],
+  },
+
+  enchanting_room: {
+    id: 'enchanting_room',
+    name: 'Level-30 Enchanting Room (5x5)',
+    category: 'endgame',
+    inspirationUrl: 'https://www.minecraft.net/en-us/minecraft-tips-for-beginners',
+    vibe: '5x5 enchanting sanctuary with center enchanting table, clear 1-block air ring, and 15 bookshelves on the perimeter',
+    dimensions: { width: 5, depth: 5, height: 3 },
+    materialsNeeded: { wood: 25, bookshelf: 15, enchanting_table: 1 },
+    blocks: [
+      // Solid 5x5 wooden floor
+      ...Array.from({ length: 5 }, (_, dz) =>
+        Array.from({ length: 5 }, (_, dx) => ({ dx, dy: 0, dz, tag: 'wood' }))
+      ).flat(),
+      // Center enchanting table at (2,1,2) + 15 bookshelves on outer perimeter keeping (1..3,1..2,1..3) clear!
+      { dx: 2, dy: 1, dz: 2, tag: 'enchanting_table', optional: true },
+      { dx: 0, dy: 1, dz: 0, tag: 'bookshelf', optional: true }, { dx: 1, dy: 1, dz: 0, tag: 'bookshelf', optional: true }, { dx: 2, dy: 1, dz: 0, tag: 'bookshelf', optional: true }, { dx: 3, dy: 1, dz: 0, tag: 'bookshelf', optional: true }, { dx: 4, dy: 1, dz: 0, tag: 'bookshelf', optional: true },
+      { dx: 0, dy: 1, dz: 1, tag: 'bookshelf', optional: true }, { dx: 0, dy: 1, dz: 2, tag: 'bookshelf', optional: true }, { dx: 0, dy: 1, dz: 3, tag: 'bookshelf', optional: true }, { dx: 0, dy: 1, dz: 4, tag: 'bookshelf', optional: true },
+      { dx: 4, dy: 1, dz: 1, tag: 'bookshelf', optional: true }, { dx: 4, dy: 1, dz: 2, tag: 'bookshelf', optional: true }, { dx: 4, dy: 1, dz: 3, tag: 'bookshelf', optional: true }, { dx: 4, dy: 1, dz: 4, tag: 'bookshelf', optional: true },
+      { dx: 1, dy: 1, dz: 4, tag: 'bookshelf', optional: true }, { dx: 3, dy: 1, dz: 4, tag: 'bookshelf', optional: true },
+    ],
+  },
 };
 
 export function listBlueprints() {

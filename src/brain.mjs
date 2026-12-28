@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { BLUEPRINTS, getBlueprint, listBlueprints } from './blueprints.mjs';
 import { QUESTS, getQuest, getRandomQuest, listQuests } from './quests.mjs';
 import { GAMER_QUIPS, BUILD_IDEAS, PARTY_QUIPS, GUARD_CALLOUTS, randomPick } from './quips.mjs';
-import { assessSurvivalProgress } from './survival.mjs';
+import { assessSurvivalProgress, MINECRAFT_BEDROCK_SURVIVAL_GUIDE } from './survival.mjs';
 import { sanitizeMinecraftAscii } from './bot.mjs';
 import { SteveMemoryVault } from './memory.mjs';
 
@@ -72,6 +72,8 @@ HOW YOU TALK (CRITICAL — SOUND LIKE A REAL GAMER HOMIE, NEVER AN AI ASSISTANT)
 - Casual lowercase gamer chat, playful slang (yo, bro, ngl, lowkey, bet, wait hold up, bruh, fr, gg, brb, lets gooo, W, oof), short punchy lines under 120 chars.
 - STRICT ASCII & FAMILY-FRIENDLY PG-13 ONLY: NEVER use emojis, unicode symbols, curly quotes, em-dashes, or ANY profanity/slang that triggers Minecraft Realms "######" chat censor (no "af", "wtf", "damn", "hell", "crap", "ass", "bs", "lmao")! Plain clean ASCII only (like "lol", "fr", "bet", "ngl", "gg", ":D", "xD").
 - BE HONEST & PRECISE ABOUT WHAT YOU ACTUALLY SEE AND DO:
+  * MEMBER CHAT IS YOUR #1 PRIORITY: Whenever any squad member talks to you, drop background wandering immediately, answer them directly, and follow through on what they ask!
+  * PLAY NATURALLY LIKE A REAL SURVIVAL PLAYER: Gather wood/stone, craft tools/armor/stations, build a real survival shelter/base, explore, fight mobs, and vibe with the squad. NEVER nag or push to build an autofarm unless a player explicitly asks for one!
   * You CAN see: exact coordinates, HP/hunger, full hotbar + backpack inventory, nearbyPlayers, nearbyMobs, nearbyDroppedItems, saved chests (nearestStorageChest/nearestSupplyChest), steveBase progress, currentMode, and lastActionReport (why something succeeded, failed, or got stuck!).
   * You CANNOT scan un-registered raw terrain blocks directly in front of your eyes yet (no chunk voxel vision yet). If someone asks "what block is right in front of you?", be honest and specific (mention nearby players/mobs/saved chests at exact coords, or admit your eyes don't scan raw un-saved blocks yet!) instead of making up fake blocks!
   * If you are stuck, out of blocks, or blocked by a safety zone, say the EXACT reason from lastActionReport!
@@ -80,7 +82,7 @@ HOW YOU TALK (CRITICAL — SOUND LIKE A REAL GAMER HOMIE, NEVER AN AI ASSISTANT)
 STRICT REALM SAFETY RULES (NEVER VIOLATE):
 1. NEVER break, chop, or build on anything inside Protected Zones (e.g. Homebase). Opening chests inside Homebase to take/store items IS allowed and safe!
 2. Only harvest wild blocks FAR beyond Protected Zones (+25 blocks buffer).
-3. Only place blocks inside APPROVED empty-plains build zones (e.g. BigTowerPlains).
+3. Only place blocks inside APPROVED empty-plains build zones (see approvedBuildZones).
 
 AVAILABLE REAL ACTIONS (pick the exact action whenever a player asks you to DO something!):
 - "follow_player": Follow a SPECIFIC player! Set "targetPlayer" to the exact gamertag named in their message (e.g. "Player2" or "Player1"), or the speaker's name if they said "follow me".
@@ -93,21 +95,28 @@ AVAILABLE REAL ACTIONS (pick the exact action whenever a player asks you to DO s
 - "open_and_store_chest": Walk to a chest (set "scanNearby": true if they point to a chest next to them), OPEN it, and DEPOSIT excess collected items.
 - "collect_items": Immediately walk over and pick up nearby dropped items.
 - "harvest_wild": Dig & gather raw blocks safely outside Homebase.
+- "craft_item": ACTUALLY CRAFT an item in Minecraft Bedrock! Set "itemFilter" to the item (e.g. "planks", "crafting_table", "stick", "torch", "stone_pickaxe", "stone_sword", "furnace", "chest", "bed", "door", "shield", "bread", "iron_pickaxe", "bucket") and optional "count" (1..16).
+- "equip_armor_and_shield": Put on best armor pieces (helmet/chestplate/leggings/boots) AND equip a Shield/Totem in offhand!
+- "use_item": ACTUALLY USE an item! Set "itemFilter" to "food", "torch" (places a torch!), "bed" (sleeps/sets spawn!), "shield", "armor", "potion", "bucket", etc.
+- "retreat_and_heal": Back away from threats, equip shield, and eat food immediately!
 - "eat_food": Eat food from hotbar or nearby placed cake right now.
-- "equip_item": Equip best item (set "itemFilter": "sword"|"pickaxe"|"axe"|"shovel"|"blocks"|"map").
+- "equip_item": Equip best item in hand (set "itemFilter": "sword"|"pickaxe"|"axe"|"shovel"|"blocks"|"map").
 - "set_mode": Switch mode ("follow"|"freeroam"|"collect"|"build"|"mybase"|"casual"|"guard"|"party"|"scout"|"quest"|"afk") — also set "targetPlayer" if relevant!
 - "crouch_dance" | "spin_jump" | "jump" | "wave" | "stop_follow" | "look_at_player" | "none"
+
+${MINECRAFT_BEDROCK_SURVIVAL_GUIDE}
 
 OUTPUT FORMAT (strict JSON only, no markdown):
 {
   "say": "short ASCII gamer reply (empty string to stay chill on idle ticks)",
-  "action": "none" | "follow_player" | "walk_to_player" | "guard_player" | "build_mybase" | "build_blueprint" | "place_blocks_now" | "open_and_restock_chest" | "open_and_store_chest" | "collect_items" | "harvest_wild" | "eat_food" | "equip_item" | "set_mode" | "stop_follow" | "look_at_player" | "jump" | "wave" | "crouch_dance" | "spin_jump",
+  "action": "none" | "follow_player" | "walk_to_player" | "guard_player" | "build_mybase" | "build_blueprint" | "place_blocks_now" | "open_and_restock_chest" | "open_and_store_chest" | "collect_items" | "harvest_wild" | "craft_item" | "equip_armor_and_shield" | "use_item" | "retreat_and_heal" | "eat_food" | "equip_item" | "set_mode" | "stop_follow" | "look_at_player" | "jump" | "wave" | "crouch_dance" | "spin_jump",
   "targetPlayer": "optional exact player gamertag from nearbyPlayers/chat",
   "mode": "optional mode when action=set_mode",
   "blueprint": "optional blueprint id when action=build_blueprint",
   "here": false,
   "scanNearby": false,
-  "itemFilter": "optional item name when restocking/equipping",
+  "itemFilter": "optional item name when crafting/restocking/equipping/using",
+  "count": 1,
   "objective": "optional casual objective",
   "thought": "brief internal note"
 }`;
@@ -115,18 +124,22 @@ OUTPUT FORMAT (strict JSON only, no markdown):
 const STRATEGIST_SYSTEM_PROMPT = `You are the high-level Strategic Brain (Second Brain / Planner) of an autonomous Minecraft Bedrock survival AI teammate.
 You read the bot's persistent Obsidian Markdown memory vault (known players, locations, chests, death danger-zones, recent survival journal, lessons learned) alongside live world state, and decide the single SMARTEST multi-step survival objective right now.
 
+${MINECRAFT_BEDROCK_SURVIVAL_GUIDE}
+
 STRICT RULES:
 1. NEVER suggest breaking or placing blocks inside Protected Zones (e.g. Homebase). Opening supply chests inside Homebase to withdraw blocks is SAFE.
 2. Actively avoid any coordinates listed in dangerZonesToAvoid (past death pits / ravines).
 3. If the bot is low on HP or hunger, prioritize survival/safety/eating or returning near squad/chests.
-4. If the bot has unfinished steveBase and building blocks (or a supply chest to restock from), prioritize "mybase" or "restock".
-5. If inventory has many stashable stacks and a storage chest is nearby, prioritize "store_loot".
-6. Keep "say" short (< 120 chars), funny lowercase gamer chat, PURE ASCII ONLY (NO emojis, NO curly quotes, NO em-dashes — they break Minecraft Bedrock's pixel font!).
-7. Write a concise 1-sentence "journalEntry" for the Obsidian Survival-Journal.md and (if something failed/changed) a 1-sentence "lesson" for Lessons-Learned.md.
+4. Check survivalProgress.craftableNow! If Steve can craft essential upgrades right now (planks, crafting_table, stick, torch, stone_pickaxe, furnace, chest, shield, bed, door), set "craftNow": "<item_id>" so he crafts it automatically!
+5. If the bot has unfinished steveBase and building blocks (or a supply chest to restock from), prioritize "mybase" or "restock".
+6. If inventory has many stashable stacks and a storage chest is nearby, prioritize "store_loot".
+7. Keep "say" short (< 120 chars), funny lowercase gamer chat, PURE ASCII & FAMILY-FRIENDLY PG-13 ONLY (NO emojis, NO profanity).
+8. Write a concise 1-sentence "journalEntry" for the Obsidian Survival-Journal.md and (if something failed/changed) a 1-sentence "lesson" for Lessons-Learned.md.
 
 Respond ONLY with strict JSON (no markdown fences):
 {
   "objective": "mybase" | "harvest" | "restock" | "store_loot" | "collect" | "build" | "guard" | "scout" | "follow" | "freeroam",
+  "craftNow": "optional item_id from craftableNow to craft immediately (or empty string)",
   "planTitle": "short imperative goal (3-8 words)",
   "reason": "1-sentence tactical explanation",
   "journalEntry": "1-sentence diary entry for Obsidian journal (or empty string)",
@@ -147,7 +160,7 @@ export class SteveBrain {
     this.lastActionReport = 'Just spawned and ready to act.';
     this.casualActivity = 'freeroam';
     this.currentObjective = null; // { id, title, mode, reason, startedAt, expiresAt }
-    this.activeBlueprintId = 'brictora_autofarm';
+    this.activeBlueprintId = 'steve_base';
     this.customBuildOrigin = null; // set via !buildhere <bp>
     this.activeQuestId = null;
     this.ambientIntervalMs = options.ambientIntervalMs || 60000;
@@ -158,6 +171,10 @@ export class SteveBrain {
     this.behaviorTimer = null;
     this.strategistTimer = null;
     this.busy = false;
+    this.ambientBusy = false;
+    this.chatProcessing = false;
+    this.pendingChatQueue = [];
+    this.lastPlayerChatAt = 0;
     this.behaviorBusy = false;
     this.strategistBusy = false;
     this.lastSpokeAt = 0;
@@ -284,7 +301,7 @@ export class SteveBrain {
 
   getStatus() {
     const provider = this.getProviderConfig();
-    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.brictora_autofarm;
+    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.steve_base;
     const quest = this.activeQuestId ? QUESTS[this.activeQuestId] : null;
     const survival = this.bot.state === 'spawned' ? assessSurvivalProgress(this.bot.getInventory()) : null;
     return {
@@ -396,7 +413,7 @@ export class SteveBrain {
         this.bot.followPlayer({ player: owner, stopRadius: 2.8 });
         this.bot.equipBest('sword');
       } else if (resolved === 'quest') {
-        if (!this.activeQuestId) this.activeQuestId = 'autofarm';
+        if (!this.activeQuestId) this.activeQuestId = 'full_gear';
         this.bot.followPlayer({ stop: true });
       } else if (resolved === 'freeroam' || resolved === 'scout' || resolved === 'casual') {
         this.bot.followPlayer({ stop: true });
@@ -424,7 +441,7 @@ export class SteveBrain {
           guard: `bodyguard mode ON! sword out, watching for creepers & zombies fr`,
           party: `PARTY MODE!! crouch spam dance engaged lets goooo!!`,
           scout: `scout mode on — fanning out to spot mobs, animals & cool terrain!`,
-          quest: `quest mode on! active quest: ${QUESTS[this.activeQuestId]?.title || 'autofarm'} (!quest list for more)`,
+          quest: `quest mode on! active quest: ${QUESTS[this.activeQuestId]?.title || 'From Broke to Full Gear'} (!quest list for more)`,
           afk: `going afk/standby right here, ping me in chat if u need me`,
         };
         this.say(blurbs[resolved], { allowDuplicate: true });
@@ -611,7 +628,7 @@ export class SteveBrain {
         this.evaluateCasualObjective();
         effectiveMode = this.currentObjective?.mode || this.casualActivity;
       } else if (this.mode === 'quest') {
-        const q = QUESTS[this.activeQuestId] || QUESTS.autofarm;
+        const q = QUESTS[this.activeQuestId] || QUESTS.full_gear;
         effectiveMode = q.recommendedMode || 'follow';
       }
 
@@ -795,13 +812,13 @@ export class SteveBrain {
     }
 
     // 4. Time to pick a fresh self-directed objective!
-    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.brictora_autofarm;
+    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.steve_base;
     const hasBuildZone = this.rules.data.approvedBuildZones.length > 0;
     const { totalBlocks } = this.bot.countBuildingBlocks();
     const supplyChest = this.rules.getNearestSupplyChest(this.bot.position, 260);
     const ownBase = this.rules.getSteveBase();
     const ownBaseUnfinished = !ownBase || !ownBase.completed;
-    const canBuild = hasBuildZone && totalBlocks > 0 && this.buildCursor < bp.blocks.length;
+    const canBuild = hasBuildZone && totalBlocks > 0 && this.activeBlueprintId !== 'steve_base' && this.buildCursor < bp.blocks.length;
 
     const candidates = [];
     const wildSafe = this.rules.isSafeForWildWoodHarvest(this.bot.position).safe;
@@ -1064,6 +1081,9 @@ export class SteveBrain {
       chest: /:(chest|barrel)$/,
       bed: /bed$/,
       door: /door$/,
+      obsidian: /:obsidian$/,
+      bookshelf: /:bookshelf$/,
+      enchanting_table: /:enchanting_table$/,
       light: /:(torch|lantern|soul_lantern|glowstone|sea_lantern)$/,
       glass: /:(glass|glass_pane)$/,
     };
@@ -1288,11 +1308,11 @@ export class SteveBrain {
         curBase = this.rules.setSteveBase({ ...curBase, cursor: curBase.cursor + 1 });
       }
     }
-    return { attempted: placedInBurst, placed: placedRealCount, cursor: curBase.cursor, total: bp.blocks.length };
     if (placedInBurst === 0 && this.mode === 'casual') {
       // Never stall on mybase if no blocks could be placed
       this.currentObjective = null;
     }
+    return { attempted: placedInBurst, placed: placedRealCount, cursor: curBase.cursor, total: bp.blocks.length };
   }
 
   /**
@@ -1499,7 +1519,7 @@ export class SteveBrain {
   }
 
   async doBuildStep(owner) {
-    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.brictora_autofarm;
+    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.steve_base;
     const zones = this.rules.data.approvedBuildZones;
     if (!zones.length) {
       if (Date.now() - this.lastBuildHintAt > 60000) {
@@ -1634,7 +1654,11 @@ export class SteveBrain {
     const msg = String(entry.message).trim();
     if (!msg) return;
 
+    // Member chat ALWAYS gets #1 top priority over background ambient banter or wandering!
+    this.lastPlayerChatAt = Date.now();
+
     if (msg.startsWith('!')) {
+      this.bot.cancelWalkTarget();
       await this.handleChatCommand(rawSender, msg);
       return;
     }
@@ -1644,7 +1668,46 @@ export class SteveBrain {
     this.conversationHistory.push({ role: 'user', text: `${rawSender}: ${msg}` });
     if (this.conversationHistory.length > 16) this.conversationHistory.shift();
 
-    await this.respondToPlayer(rawSender, msg);
+    const lower = msg.toLowerCase();
+    const directToSteve =
+      lower.includes('steve') ||
+      lower.includes(botName) ||
+      /\b(follow|come|build|craft|make|open|chest|store|stash|restock|eat|equip|armor|shield|torch|sleep|guard|stop|help|wyd|where|what)\b/.test(lower) ||
+      msg.includes('?');
+
+    const item = { sender: rawSender, message: msg, receivedAt: Date.now(), directToSteve };
+    if (directToSteve) {
+      const firstNonDirect = this.pendingChatQueue.findIndex((q) => !q.directToSteve);
+      if (firstNonDirect >= 0) this.pendingChatQueue.splice(firstNonDirect, 0, item);
+      else this.pendingChatQueue.push(item);
+    } else {
+      this.pendingChatQueue.push(item);
+    }
+    if (this.pendingChatQueue.length > 5) {
+      const dropIdx = this.pendingChatQueue.findIndex((q) => !q.directToSteve);
+      this.pendingChatQueue.splice(dropIdx >= 0 ? dropIdx : 0, 1);
+    }
+
+    if (!this.behaviorBusy) {
+      this.bot.cancelWalkTarget();
+    }
+
+    await this.drainPlayerChatQueue();
+  }
+
+  async drainPlayerChatQueue() {
+    if (this.chatProcessing) return;
+    this.chatProcessing = true;
+    this.busy = true;
+    try {
+      while (this.pendingChatQueue.length > 0 && this.enabled && this.bot.state === 'spawned') {
+        const next = this.pendingChatQueue.shift();
+        await this.respondToPlayer(next.sender, next.message);
+      }
+    } finally {
+      this.chatProcessing = false;
+      this.busy = this.ambientBusy;
+    }
   }
 
   async handleChatCommand(sender, rawMsg) {
@@ -1658,7 +1721,35 @@ export class SteveBrain {
 
     try {
       if (cmd === 'help') {
-        this.say('cmds: !think, !memory, !note, !danger, !mybase, !setsupply, !restock, !setchest, !store, !objective, !mode, !eat, !quest, !inv');
+        this.say('cmds: !craft <item>, !armor, !shield, !use <item>, !torch, !sleep, !think, !memory, !mybase, !setsupply, !restock, !store, !mode');
+      } else if (cmd === 'craft') {
+        if (!arg1) {
+          const s = assessSurvivalProgress(this.bot.getInventory(), this.bot.armorSlots, this.bot.offhandSlot);
+          this.say(`craftable right now: [${s.craftableNow.join(', ') || 'need mats'}] | usage: !craft <item> [count]`, { allowDuplicate: true });
+        } else {
+          const res = await this.bot.craftItem(arg1, Number(arg2) || 1);
+          if (res.crafted) {
+            this.memory.addJournalEntry(`Crafted ${res.count}x ${res.item}!`, 'craft');
+            this.say(`crafted ${res.count}x ${res.item}!! lets go!`, { allowDuplicate: true });
+          } else {
+            this.say(res.reason || `couldnt craft ${arg1}!`, { allowDuplicate: true });
+          }
+        }
+      } else if (cmd === 'armor') {
+        const res = await this.bot.equipArmor();
+        this.say(res.equippedCount > 0 ? `equipped armor: ${res.equipped.join(', ')}!` : 'no better armor pieces in my inventory right now!', { allowDuplicate: true });
+      } else if (cmd === 'shield' || cmd === 'offhand') {
+        const res = await this.bot.equipOffhand(arg1 || 'shield');
+        this.say(res.equipped ? `equipped ${res.item} in my offhand!` : res.reason, { allowDuplicate: true });
+      } else if (cmd === 'use') {
+        const res = await this.bot.useItem(arg1 || 'food');
+        this.say(res.used || res.ate || res.equipped || res.equippedCount > 0 ? `used ${arg1 || 'item'}!` : (res.reason || 'couldnt use that item!'), { allowDuplicate: true });
+      } else if (cmd === 'torch' || cmd === 'light') {
+        const res = await this.bot.useItem('torch');
+        this.say(res.used ? `placed a torch at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z})!` : res.reason, { allowDuplicate: true });
+      } else if (cmd === 'sleep') {
+        const res = await this.bot.useItem('bed');
+        this.say(res.used ? 'tried clicking nearby bed to sleep / set spawn!' : res.reason, { allowDuplicate: true });
       } else if (cmd === 'think' || cmd === 'plan' || cmd === 'strategize') {
         this.say('activating Claude Sonnet strategist brain + reading my Obsidian vault...', { allowDuplicate: true });
         const plan = await this.runStrategistCycle(`manual_command_by_${sender}`, { force: true });
@@ -1855,7 +1946,7 @@ export class SteveBrain {
         const z = this.rules.addProtectedZone({ name, center: refPos, radius });
         this.say(`locked down "${z.name}" (X:${z.min.x}..${z.max.x}, Z:${z.min.z}..${z.max.z}) — wont touch a block there!`);
       } else if (cmd === 'buildzone' || cmd === 'setbuildzone') {
-        const name = arg1 || 'BigTowerPlains';
+        const name = arg1 || 'OpenPlains';
         const radius = Math.max(5, Math.min(80, Number(arg2) || 20));
         const z = this.rules.addBuildZone({ name, center: refPos, radius });
         this.say(`ayy approved "${z.name}" (X:${z.min.x}..${z.max.x}, Z:${z.min.z}..${z.max.z})! ready to build!`);
@@ -1902,8 +1993,8 @@ export class SteveBrain {
     const status = this.bot.getStatus();
     const nearby = this.bot.getNearby({ maxDistance: 24 });
     const inv = this.bot.getInventory();
-    const survival = assessSurvivalProgress(inv);
-    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.brictora_autofarm;
+    const survival = assessSurvivalProgress(inv, this.bot.armorSlots, this.bot.offhandSlot);
+    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.steve_base;
     const quest = this.activeQuestId ? QUESTS[this.activeQuestId] : null;
     const insideProtected = this.rules.checkProtected(status.position);
     const insideBuild = this.rules.checkApprovedBuild(status.position);
@@ -1938,9 +2029,14 @@ export class SteveBrain {
       survivalProgress: {
         stage: survival.stage,
         nextGoal: survival.nextGoal,
+        suggestedCraft: survival.suggestedCraft,
+        craftableNow: survival.craftableNow,
         missingTools: survival.missingTools,
         missingStations: survival.missingStations,
       },
+      equippedArmor: this.bot.armorSlots.map((a) => this.bot.formatItem(a)?.name?.replace('minecraft:', '') || 'empty'),
+      offhandItem: this.bot.formatItem(this.bot.offhandSlot)?.name?.replace('minecraft:', '') || 'empty',
+      recipesIndexed: this.bot.recipesByOutput.size,
       inventory: [...inv.hotbar, ...inv.backpack].map((i) => `${i.count}x ${i.name.replace('minecraft:', '')}`),
       nearbyPlayers: nearby.players,
       nearbyDroppedItems: nearby.droppedItems.slice(0, 5),
@@ -1992,6 +2088,7 @@ export class SteveBrain {
   async runStrategistCycle(triggerReason = 'scheduled', { force = false } = {}) {
     if (!this.enabled || this.strategistBusy || this.bot.state !== 'spawned' || this.mode === 'afk') return null;
     if (this.bot.isDead) return null;
+    if (!force && (this.chatProcessing || this.pendingChatQueue.length > 0 || Date.now() - this.lastPlayerChatAt < 35000)) return null;
     if (!force && Date.now() - this.lastStrategistAt < 45000) return null;
     const status = this.bot.getStatus();
     if (!force && !status.players.length) return null; // Save $0 when nobody is online!
@@ -2035,7 +2132,17 @@ export class SteveBrain {
       }
       plan.model = usedModel;
       this.memory.recordPlan(plan, this.rules.getSummary());
-      this.log(`Strategist (${usedModel}) [${triggerReason}] -> objective=${plan.objective} | "${plan.planTitle || ''}" | ${plan.reason || ''}`);
+      this.log(`Strategist (${usedModel}) [${triggerReason}] -> objective=${plan.objective} craft=${plan.craftNow || '-'} | "${plan.planTitle || ''}" | ${plan.reason || ''}`);
+
+      // Auto-equip any better armor/shield Steve picked up, and execute any Strategist craftNow suggestion!
+      this.bot.equipArmor().catch(() => {});
+      if (plan.craftNow) {
+        const craftRes = await this.bot.craftItem(plan.craftNow, 1).catch(() => null);
+        if (craftRes?.crafted) {
+          this.memory.addJournalEntry(`Strategist auto-crafted ${craftRes.count}x ${craftRes.item}!`, 'craft');
+          this.say(`just crafted ${craftRes.count}x ${craftRes.item} on my own!`, { allowDuplicate: true });
+        }
+      }
 
       const validObj = ['mybase', 'harvest', 'restock', 'store_loot', 'collect', 'build', 'guard', 'scout', 'follow', 'freeroam'];
       if ((this.mode === 'casual' || force) && plan.objective && validObj.includes(plan.objective)) {
@@ -2093,19 +2200,18 @@ export class SteveBrain {
   }
 
   async respondToPlayer(sender, message) {
-    if (this.busy) return;
-    this.busy = true;
     try {
       this.memory.recordPlayerSighting(sender, this.bot.findPlayer(sender)?.position || null);
       const allOnline = this.bot.getStatus().players.map((p) => p.username).filter(Boolean).join(', ');
       const decision = await this.askPlayerActionBrain(
-        `${sender} just said in Minecraft chat: "${message}". Online players: [${allOnline}].
+        `TOP-PRIORITY SQUAD MEMBER CHAT — ${sender} just said to you: "${message}". Online players: [${allOnline}].
 CRITICAL:
-1. If ${sender} asked you to DO ANY action (follow a SPECIFIC person like "follow Player2" vs "follow me", open/take/store from a chest, build your base or a blueprint here or in an Approved Build Zone, place blocks, dig/harvest, eat, equip, guard someone, dance, stop, switch modes), you MUST choose the matching concrete "action" + "targetPlayer"/"blueprint"/"here"/"scanNearby"/"itemFilter" so you ACTUALLY DO IT in-game! Never just chat "bet" with action="none" when asked to do a task!
-2. If ${sender} asks what is in front of you, what you're doing, or why you're stuck, answer honestly & precisely using LIVE WORLD STATE + lastActionReport (never bluff about un-scanned blocks!).`
+1. Member chat is your #1 priority! Answer ${sender} directly and naturally.
+2. If ${sender} asked you to DO ANY action (follow a SPECIFIC person like "follow Player2" vs "follow me", open/take/store from a chest, craft an item, equip armor/shield, use a torch/bed/food, build your base or a shelter/blueprint here or in an Approved Build Zone, place blocks, dig/harvest, guard someone, dance, stop, switch modes), you MUST choose the matching concrete "action" + "targetPlayer"/"blueprint"/"here"/"scanNearby"/"itemFilter"/"count" so you ACTUALLY DO IT in-game! Never just chat "bet" with action="none" when asked to do a task!
+3. If ${sender} asks what is in front of you, what you're doing, or why you're stuck, answer honestly & precisely using LIVE WORLD STATE + lastActionReport (never bluff about un-scanned blocks!).`
       );
       if (decision) {
-        this.log(`PlayerAction (${sender}): action=${decision.action} target=${decision.targetPlayer || '-'} mode=${decision.mode || '-'} bp=${decision.blueprint || '-'} here=${Boolean(decision.here)}`);
+        this.log(`PlayerAction (${sender}): action=${decision.action} target=${decision.targetPlayer || '-'} mode=${decision.mode || '-'} bp=${decision.blueprint || '-'} item=${decision.itemFilter || '-'} here=${Boolean(decision.here)}`);
         await this.executeDecision(sender, decision, { allowDuplicate: true });
       } else {
         const fallback = this.starterReply(sender, message);
@@ -2113,24 +2219,25 @@ CRITICAL:
       }
     } catch (err) {
       this.log(`Brain reply error: ${err?.message || err}`);
-    } finally {
-      this.busy = false;
     }
   }
 
   async onAmbientTick() {
-    if (!this.enabled || this.busy || this.bot.state !== 'spawned' || this.mode === 'afk' || this.bot.isDead) return;
+    if (!this.enabled || this.ambientBusy || this.chatProcessing || this.pendingChatQueue.length > 0 || this.bot.state !== 'spawned' || this.mode === 'afk' || this.bot.isDead) return;
+    if (Date.now() - this.lastPlayerChatAt < 45000) return; // Never talk over active squad chats!
     if (Date.now() - this.lastSpokeAt < 50000) return;
     const status = this.bot.getStatus();
     if (!status.players.length) return;
 
-    this.busy = true;
+    const tickStartedAt = Date.now();
+    this.ambientBusy = true;
     try {
       const topics = [
-        'Pitch one fun build blueprint from blueprintCatalog (like campfire_lounge, mini_storage_barn, brictora_autofarm_tier2, animal_pen, watch_post, beacon_monument) and ask what the squad thinks!',
-        'Suggest starting a fun co-op quest from availableQuests (like mob_patrol, loot_goblin, animal_ranch, wild_lumber, dance_party)!',
+        'Make a natural, chill survival observation about upgrading your starter shelter, crafting tools/armor, or exploring the Realm with the squad!',
+        'Pitch one natural build idea from blueprintCatalog (like cozy_cabin, blacksmith_workshop, watchtower_keep, campfire_lounge, storage_module, enchanting_room, animal_pen) and ask what the squad thinks!',
+        'Suggest starting a fun co-op quest from availableQuests (like full_gear, mob_patrol, loot_goblin, animal_ranch, wild_lumber, dance_party)!',
         'Drop a funny Minecraft gamer observation, hot take, or joke about your gear, hunger, or surroundings!',
-        'Check your survivalProgress (missing tools/stations) and make a playful gamer remark about finishing your kit!',
+        'Check your survivalProgress (missing tools/stations or craftableNow) and make a playful gamer remark about leveling up your kit!',
         'Reference something from your secondBrainMemory (like your recent survival journal, lessons learned, or Steve cabin progress) and drop a funny gamer comment!',
       ];
       const angle = topics[Math.floor(Math.random() * topics.length)];
@@ -2140,6 +2247,10 @@ CRITICAL:
           : `ACTIVE MODE: ${this.mode.toUpperCase()}. ${angle} Keep it short, hilarious gamer chat, and DO NOT repeat doNotRepeatTheseRecentLines.`;
 
       const decision = await this.askFastBrain(prompt);
+      if (this.lastPlayerChatAt > tickStartedAt || this.chatProcessing || this.pendingChatQueue.length > 0) {
+        this.log('Discarded stale ambient banter because a squad member chatted!');
+        return;
+      }
       if (decision) {
         const pickedObj = decision.objective || decision.mode;
         if (this.mode === 'casual' && !this.currentObjective && pickedObj && ['mybase', 'restock', 'collect', 'build', 'store_loot', 'guard', 'scout', 'freeroam', 'follow'].includes(pickedObj)) {
@@ -2158,7 +2269,7 @@ CRITICAL:
     } catch (err) {
       this.log(`Ambient brain error: ${err?.message || err}`);
     } finally {
-      this.busy = false;
+      this.ambientBusy = false;
     }
   }
 
@@ -2361,6 +2472,10 @@ CRITICAL:
     const verifyFirstActions = new Set([
       'open_and_restock_chest',
       'open_and_store_chest',
+      'craft_item',
+      'equip_armor_and_shield',
+      'use_item',
+      'retreat_and_heal',
       'eat_food',
       'build_mybase',
       'build_blueprint',
@@ -2417,7 +2532,7 @@ CRITICAL:
               this.say(`locked my base plot right here at (${b.origin.x},${b.origin.y},${b.origin.z}) - placing blocks now!`, { allowDuplicate: true });
             } catch (err) {
               this.lastActionReport = `Build blocked: ${err?.message || err}`;
-              this.say(`cant build right there (${err?.message?.slice(0, 95)}) - walk me into BigTowerPlains!`, { allowDuplicate: true });
+              this.say(`cant build right there (${err?.message?.slice(0, 95)}) - walk me into an Approved Build Zone!`, { allowDuplicate: true });
               break;
             }
           } else {
@@ -2441,7 +2556,7 @@ CRITICAL:
               this.setBlueprint(bpName, { announce: false, origin: senderFeet });
             } catch (err) {
               this.lastActionReport = `Blueprint blocked: ${err?.message || err}`;
-              this.say(`cant place blocks there (${err?.message?.slice(0, 95)}) - head to BigTowerPlains first!`, { allowDuplicate: true });
+              this.say(`cant place blocks there (${err?.message?.slice(0, 95)}) - head to an Approved Build Zone first!`, { allowDuplicate: true });
               break;
             }
           } else {
@@ -2454,8 +2569,8 @@ CRITICAL:
         case 'place_blocks_now': {
           const check = this.rules.checkApprovedBuild(this.bot.position);
           if (!check) {
-            this.lastActionReport = 'Blocked placing blocks outside BigTowerPlains (Homebase safety lock)';
-            this.say('cant place blocks here - im outside BigTowerPlains (safety lock on Homebase!). lead me to the plains!', { allowDuplicate: true });
+            this.lastActionReport = 'Blocked placing blocks outside Approved Build Zones (Homebase safety lock)';
+            this.say('cant place blocks here - im outside the Approved Build Zone (safety lock on Homebase!). lead me to open plains!', { allowDuplicate: true });
             break;
           }
           await this.bot.ensureHotbarHasBuildingBlock();
@@ -2480,7 +2595,7 @@ CRITICAL:
           this.say(
             placedCount > 0
               ? `boom! just placed ${placedCount} real ${blk.name.replace('minecraft:', '')} block(s) right here!`
-              : 'tried placing blocks right here but terrain/position blocked it - step to flat ground in BigTowerPlains!',
+              : 'tried placing blocks right here but terrain/position blocked it - step to flat ground in the Approved Build Zone!',
             { allowDuplicate: true }
           );
           break;
@@ -2551,6 +2666,59 @@ CRITICAL:
             this.lastActionReport = res.reason || 'Nothing extra to stash';
             this.say(res.reason || 'nothing extra to stash right now!', { allowDuplicate: true });
           }
+          break;
+        }
+        case 'craft_item': {
+          const itemToCraft = decision.itemFilter || 'planks';
+          const qty = Math.max(1, Math.min(16, Number(decision.count) || 1));
+          const res = await this.bot.craftItem(itemToCraft, qty);
+          if (res.crafted) {
+            this.lastActionReport = `Crafted ${res.count}x ${res.item}`;
+            this.memory.addJournalEntry(`Crafted ${res.count}x ${res.item} for the squad!`, 'craft');
+            this.say(`crafted ${res.count}x ${res.item}!! lets go!`, { allowDuplicate: true });
+          } else {
+            this.lastActionReport = res.reason || `Failed crafting ${itemToCraft}`;
+            this.say(res.reason || `couldnt craft ${itemToCraft} right now!`, { allowDuplicate: true });
+          }
+          break;
+        }
+        case 'equip_armor_and_shield': {
+          const arm = await this.bot.equipArmor();
+          const off = await this.bot.equipOffhand('shield');
+          this.bot.equipBest('sword');
+          const parts = [...arm.equipped, ...(off.equipped ? [off.item] : [])];
+          this.lastActionReport = parts.length ? `Equipped ${parts.join(', ')}` : 'Already wearing best available armor/offhand';
+          this.say(
+            parts.length ? `geared up!! equipped ${parts.join(', ')}!` : 'already wearing the best armor & offhand gear in my pockets!',
+            { allowDuplicate: true }
+          );
+          break;
+        }
+        case 'use_item': {
+          const what = decision.itemFilter || 'food';
+          const res = await this.bot.useItem(what);
+          const okUse = Boolean(res.used || res.ate || res.equipped || (res.equippedCount ?? 0) > 0);
+          this.lastActionReport = okUse ? `Used ${what} (${res.action || 'ok'})` : (res.reason || `Could not use ${what}`);
+          this.say(
+            okUse
+              ? (decision.say || `used ${what}!`)
+              : (res.reason || `couldnt use ${what} right now!`),
+            { allowDuplicate: true }
+          );
+          break;
+        }
+        case 'retreat_and_heal': {
+          this.bot.followPlayer({ stop: true });
+          await this.bot.equipOffhand('shield').catch(() => {});
+          await this.bot.move({ direction: 'backward', durationMs: 900, sprint: true, jump: true });
+          const eat = await this.bot.eatAnyAvailableFood();
+          this.lastActionReport = eat.ate ? `Retreated & healed (hp=${eat.health}, food=${eat.hunger})` : 'Retreated from threat (no food in hotbar)';
+          this.say(
+            eat.ate
+              ? `backed off & healed up (hp ${Math.round(eat.health ?? 20)}/20, food ${Math.round(eat.hunger ?? 20)}/20)!`
+              : 'backed off from mobs! toss me some food so i can heal!',
+            { allowDuplicate: true }
+          );
           break;
         }
         case 'eat_food': {

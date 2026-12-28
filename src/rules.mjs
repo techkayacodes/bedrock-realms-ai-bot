@@ -13,9 +13,13 @@ export const DEFAULT_WORLD_RULES = {
   minWildWoodBufferBlocks: 25,
   allowedBuilds: [
     'steve_base',
+    'starter_shelter',
     'cozy_cabin',
     'blacksmith_workshop',
     'watchtower_keep',
+    'storage_module',
+    'enchanting_room',
+    'nether_portal',
     'brictora_autofarm',
     'brictora_autofarm_tier2',
     'sugarcane_autofarm',
@@ -117,7 +121,7 @@ export class WorldRules {
   addBuildZone({ name, center, radius = 20, minY, maxY, description = '' }) {
     const cy = Math.floor(center.y);
     const zone = {
-      name: String(name || 'BigTowerPlains'),
+      name: String(name || 'OpenPlains'),
       description: description || `Approved empty plains build zone around (${Math.round(center.x)}, ${cy}, ${Math.round(center.z)}) r=${radius}`,
       min: {
         x: Math.floor(center.x - radius),
@@ -293,7 +297,7 @@ export class WorldRules {
           ? this.data.approvedBuildZones.map((z) => `${z.name} (X:${z.min.x}..${z.max.x}, Z:${z.min.z}..${z.max.z})`).join('; ')
           : 'none set yet';
         throw new Error(
-          `BLOCKED BY SAFETY RULE: Cannot place block at (${p.x}, ${p.y}, ${p.z}) — outside approved empty-plains build zones (${list}). Walk Steve to the empty plains near the Big Tower and type "!buildzone BigTowerPlains 20" in chat first!`
+          `BLOCKED BY SAFETY RULE: Cannot place block at (${p.x}, ${p.y}, ${p.z}) — outside approved empty-plains build zones (${list}). Walk Steve to open plains and type "!buildzone OpenPlains 20" in chat first!`
         );
       }
     }

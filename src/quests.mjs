@@ -129,6 +129,6 @@ export function getQuest(idOrQuery) {
 }
 
 export function getRandomQuest(excludeId) {
-  const pool = Object.values(QUESTS).filter((q) => q.id !== excludeId);
-  return pool[Math.floor(Math.random() * pool.length)] || QUESTS.autofarm;
+  const pool = Object.values(QUESTS).filter((q) => q.id !== excludeId && q.id !== 'autofarm');
+  return pool[Math.floor(Math.random() * pool.length)] || QUESTS.full_gear;
 }
