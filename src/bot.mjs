@@ -900,9 +900,10 @@ export class BedrockRealmBot {
         const moved = target.lastPos
           ? Math.hypot(this.position.x - target.lastPos.x, this.position.z - target.lastPos.z)
           : 1;
-        if (moved < 0.03) target.stuckTicks = (target.stuckTicks || 0) + 1;
+        if (moved < 0.06) target.stuckTicks = (target.stuckTicks || 0) + 1;
         else target.stuckTicks = 0;
-        if (target.stuckTicks >= 4 && this.onGround) {
+        const climbingUp = target.y != null && target.y > this.position.y + 0.3;
+        if ((target.stuckTicks >= 2 || climbingUp) && this.onGround) {
           this.moveControl.jumpQueued = true;
           target.stuckTicks = 0;
         }
@@ -1455,9 +1456,10 @@ export class BedrockRealmBot {
     return { moved: direction, durationMs: clampedMs, position: { ...this.position } };
   }
 
-  async walkTo({ x, z, player, stopRadius = 2, sprint = false, maxDurationMs = 8000 }) {
+  async walkTo({ x, y = null, z, player, stopRadius = 2, sprint = false, maxDurationMs = 8000 }) {
     this.ensureSpawned();
     let tx = x;
+    let ty = y;
     let tz = z;
     if (player) {
       const found = this.findPlayer(player);
@@ -1465,6 +1467,7 @@ export class BedrockRealmBot {
         throw new Error(`Player "${player}" not found nearby (in render distance).`);
       }
       tx = found.position.x;
+      ty = found.position.y;
       tz = found.position.z;
     }
     if (tx == null || tz == null) {
@@ -1483,6 +1486,7 @@ export class BedrockRealmBot {
       };
       const target = {
         x: tx,
+        y: ty,
         z: tz,
         stopRadius: Math.max(0.5, stopRadius),
         sprint: Boolean(sprint),
@@ -2255,11 +2259,20 @@ export class BedrockRealmBot {
     const cy = Math.floor(chestPos.y);
     const cz = Math.floor(chestPos.z);
 
-    // Walk within reach of the chest (stop at ~2.4 blocks so we don't stand on top of it)
-    const dist = Math.hypot(this.position.x - (cx + 0.5), this.position.z - (cz + 0.5));
-    if (dist > 3.4) {
-      this.followPlayer({ stop: true });
-      await this.walkTo({ x: cx + 0.5, z: cz + 0.5, stopRadius: 2.4, maxDurationMs: 12000 });
+    // Walk within 3D reach of the chest (stop at ~2.4 blocks so we don't stand on top of it)
+    const dist3d = Math.hypot(this.position.x - (cx + 0.5), this.position.y - (cy + 1.0), this.position.z - (cz + 0.5));
+    if (dist3d > 4.2) {
+      const tr = await this.travelTo({ x: cx + 0.5, y: cy + 1.0, z: cz + 0.5, stopRadius: 2.4, sprint: true, maxDurationMs: 22000 });
+      const after3d = Math.hypot(this.position.x - (cx + 0.5), this.position.y - (cy + 1.0), this.position.z - (cz + 0.5));
+      if (!tr.arrived && after3d > 4.8) {
+        const dy = Math.round(cy - (this.position.y - 1.62));
+        return {
+          deposited: 0,
+          opened: false,
+          items: [],
+          reason: `Could not reach chest "${chestPos.name || 'Chest'}" (${after3d.toFixed(1)}m away${dy > 2 ? `, it is ${dy} blocks higher than me!` : ', terrain blocked!'}).`,
+        };
+      }
     }
 
     const opened = await this.openContainerAt(cx, cy, cz, 1800);
@@ -2267,8 +2280,9 @@ export class BedrockRealmBot {
       this.log(`depositExcessToChest: failed to open chest "${chestPos.name || 'Chest'}" at (${cx},${cy},${cz}) from (${this.position.x.toFixed(1)},${this.position.y.toFixed(1)},${this.position.z.toFixed(1)})`);
       return {
         deposited: 0,
+        opened: false,
         items: [],
-        reason: `Could not open chest at (${cx}, ${cy}, ${cz}) — make sure a chest is there and within reach!`,
+        reason: `Could not open chest at (${cx}, ${cy}, ${cz}) — too far or blocked by terrain!`,
       };
     }
 
@@ -2346,37 +2360,50 @@ export class BedrockRealmBot {
   }
 
   /**
-   * Multi-hop long-range walker (supports 100+ block journeys between BigTowerPlains & Homebase!).
-   * Automatically jumps steps and micro-sidesteps if stuck on a fence or tree.
+   * Multi-hop long-range walker with uphill jumping & wide detour arcs around cliffs/walls!
    */
-  async travelTo({ x, z, stopRadius = 2.6, sprint = true, maxDurationMs = 32000 }) {
+  async travelTo({ x, y = null, z, stopRadius = 2.6, sprint = true, maxDurationMs = 30000 }) {
     this.ensureSpawned();
     this.followPlayer({ stop: true });
     const deadline = Date.now() + Math.max(4000, Math.min(60000, maxDurationMs));
     let stuckHops = 0;
+    const detourAngles = [Math.PI / 3, -Math.PI / 3, (2 * Math.PI) / 3, (-2 * Math.PI) / 3];
 
     while (Date.now() < deadline) {
-      const dist = Math.hypot(x - this.position.x, z - this.position.z);
-      if (dist <= stopRadius) {
-        return { arrived: true, distanceRemaining: Number(dist.toFixed(1)), position: { ...this.position } };
+      const horizDist = Math.hypot(x - this.position.x, z - this.position.z);
+      const vertGap = y != null ? Math.abs(y - this.position.y) : 0;
+      if (horizDist <= stopRadius && vertGap <= 3.0) {
+        return { arrived: true, distanceRemaining: Number(horizDist.toFixed(1)), position: { ...this.position } };
       }
-      const startPos = { x: this.position.x, z: this.position.z };
-      const hopMs = Math.min(6000, Math.max(1500, deadline - Date.now()));
-      const res = await this.walkTo({ x, z, stopRadius, sprint: sprint && dist > 6, maxDurationMs: hopMs });
-      if (res.arrived) return { arrived: true, distanceRemaining: res.distanceRemaining, position: { ...this.position } };
+      const startPos = { x: this.position.x, y: this.position.y, z: this.position.z };
+      const hopMs = Math.min(3500, Math.max(1200, deadline - Date.now()));
+      const res = await this.walkTo({ x, y, z, stopRadius, sprint: sprint && horizDist > 5, maxDurationMs: hopMs });
+      if (res.arrived && (y == null || Math.abs(y - this.position.y) <= 3.0)) {
+        return { arrived: true, distanceRemaining: res.distanceRemaining, position: { ...this.position } };
+      }
 
       const moved = Math.hypot(this.position.x - startPos.x, this.position.z - startPos.z);
-      if (moved < 1.0) {
+      const climbed = this.position.y - startPos.y;
+      if (moved < 1.1 && climbed < 0.8) {
+        // Detour wide around the cliff/wall instead of slamming straight into the same block!
+        const baseAngle = Math.atan2(z - this.position.z, x - this.position.x);
+        const offset = detourAngles[stuckHops % detourAngles.length];
+        const detourDist = 6 + (stuckHops % 2) * 4;
+        const dx = this.position.x + Math.cos(baseAngle + offset) * detourDist;
+        const dz = this.position.z + Math.sin(baseAngle + offset) * detourDist;
         stuckHops++;
-        // Try a quick jump + sidestep around obstacle
-        await this.move({ direction: stuckHops % 2 === 0 ? 'left' : 'right', durationMs: 650, jump: true });
-        if (stuckHops >= 4) break;
+        await this.walkTo({ x: dx, y, z: dz, stopRadius: 1.5, sprint: true, maxDurationMs: 2400 });
+        if (stuckHops >= 5) break;
       } else {
         stuckHops = 0;
       }
     }
     const remaining = Math.hypot(x - this.position.x, z - this.position.z);
-    return { arrived: remaining <= stopRadius, distanceRemaining: Number(remaining.toFixed(1)), position: { ...this.position } };
+    return {
+      arrived: remaining <= stopRadius && (y == null || Math.abs(y - this.position.y) <= 3.0),
+      distanceRemaining: Number(remaining.toFixed(1)),
+      position: { ...this.position },
+    };
   }
 
   /**
@@ -2499,14 +2526,17 @@ export class BedrockRealmBot {
     const cy = Math.floor(chestPos.y);
     const cz = Math.floor(chestPos.z);
 
-    const dist = Math.hypot(this.position.x - (cx + 0.5), this.position.z - (cz + 0.5));
-    if (dist > 3.5) {
-      const travel = await this.travelTo({ x: cx + 0.5, z: cz + 0.5, stopRadius: 2.5, sprint: true, maxDurationMs: 36000 });
-      if (!travel.arrived && travel.distanceRemaining > 4.5) {
+    const dist3d = Math.hypot(this.position.x - (cx + 0.5), this.position.y - (cy + 1.0), this.position.z - (cz + 0.5));
+    if (dist3d > 4.2) {
+      const travel = await this.travelTo({ x: cx + 0.5, y: cy + 1.0, z: cz + 0.5, stopRadius: 2.4, sprint: true, maxDurationMs: 28000 });
+      const after3d = Math.hypot(this.position.x - (cx + 0.5), this.position.y - (cy + 1.0), this.position.z - (cz + 0.5));
+      if (!travel.arrived && after3d > 4.8) {
+        const dy = Math.round(cy - (this.position.y - 1.62));
         return {
           taken: 0,
+          opened: false,
           items: [],
-          reason: `Could not reach chest "${chestPos.name || 'Chest'}" at (${cx},${cy},${cz}) (${travel.distanceRemaining}m left).`,
+          reason: `Could not reach chest "${chestPos.name || 'Chest'}" at (${cx},${cy},${cz}) (${after3d.toFixed(1)}m away${dy > 2 ? `, its ${dy} blocks higher than me!` : ', cliff/terrain blocked!'}).`,
         };
       }
     }
@@ -2516,8 +2546,9 @@ export class BedrockRealmBot {
       this.log(`withdrawResourcesFromChest: failed to open chest at (${cx},${cy},${cz})`);
       return {
         taken: 0,
+        opened: false,
         items: [],
-        reason: `Could not open supply chest at (${cx}, ${cy}, ${cz}) — verify chest coords!`,
+        reason: `Could not open chest at (${cx}, ${cy}, ${cz}) — too far or blocked!`,
       };
     }
 
