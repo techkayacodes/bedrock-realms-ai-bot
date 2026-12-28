@@ -6,6 +6,7 @@ import { QUESTS, getQuest, getRandomQuest, listQuests } from './quests.mjs';
 import { GAMER_QUIPS, BUILD_IDEAS, PARTY_QUIPS, GUARD_CALLOUTS, randomPick } from './quips.mjs';
 import { assessSurvivalProgress } from './survival.mjs';
 import { sanitizeMinecraftAscii } from './bot.mjs';
+import { SteveMemoryVault } from './memory.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENV_PATH = path.resolve(__dirname, '..', '.env');
@@ -91,10 +92,33 @@ OUTPUT FORMAT (strict JSON only, no markdown):
   "thought": "brief internal note"
 }`;
 
+const STRATEGIST_SYSTEM_PROMPT = `You are the high-level Strategic Brain (Second Brain / Planner) of an autonomous Minecraft Bedrock survival AI teammate.
+You read the bot's persistent Obsidian Markdown memory vault (known players, locations, chests, death danger-zones, recent survival journal, lessons learned) alongside live world state, and decide the single SMARTEST multi-step survival objective right now.
+
+STRICT RULES:
+1. NEVER suggest breaking or placing blocks inside Protected Zones (e.g. Homebase). Opening supply chests inside Homebase to withdraw blocks is SAFE.
+2. Actively avoid any coordinates listed in dangerZonesToAvoid (past death pits / ravines).
+3. If the bot is low on HP or hunger, prioritize survival/safety/eating or returning near squad/chests.
+4. If the bot has unfinished steveBase and building blocks (or a supply chest to restock from), prioritize "mybase" or "restock".
+5. If inventory has many stashable stacks and a storage chest is nearby, prioritize "store_loot".
+6. Keep "say" short (< 120 chars), funny lowercase gamer chat, PURE ASCII ONLY (NO emojis, NO curly quotes, NO em-dashes — they break Minecraft Bedrock's pixel font!).
+7. Write a concise 1-sentence "journalEntry" for the Obsidian Survival-Journal.md and (if something failed/changed) a 1-sentence "lesson" for Lessons-Learned.md.
+
+Respond ONLY with strict JSON (no markdown fences):
+{
+  "objective": "mybase" | "harvest" | "restock" | "store_loot" | "collect" | "build" | "guard" | "scout" | "follow" | "freeroam",
+  "planTitle": "short imperative goal (3-8 words)",
+  "reason": "1-sentence tactical explanation",
+  "journalEntry": "1-sentence diary entry for Obsidian journal (or empty string)",
+  "lesson": "1-sentence strategic lesson if learned (or empty string)",
+  "say": "short ASCII gamer chat line announcing the play (or empty string)"
+}`;
+
 export class SteveBrain {
   constructor(bot, rules, options = {}) {
     this.bot = bot;
     this.rules = rules;
+    this.memory = options.memory || new SteveMemoryVault();
     this.log = options.onLog || ((msg) => console.error(`[steve-brain] ${msg}`));
 
     this.enabled = true;
@@ -105,13 +129,17 @@ export class SteveBrain {
     this.customBuildOrigin = null; // set via !buildhere <bp>
     this.activeQuestId = null;
     this.ambientIntervalMs = options.ambientIntervalMs || 60000;
+    this.strategistIntervalMs = options.strategistIntervalMs || 180000;
     this.persona = options.persona || DEFAULT_SYSTEM_PERSONA;
 
     this.ambientTimer = null;
     this.behaviorTimer = null;
+    this.strategistTimer = null;
     this.busy = false;
     this.behaviorBusy = false;
+    this.strategistBusy = false;
     this.lastSpokeAt = 0;
+    this.lastStrategistAt = 0;
     this.lastBuildHintAt = 0;
     this.lastCombatCalloutAt = 0;
     this.lastDamageQuipAt = 0;
@@ -139,12 +167,53 @@ export class SteveBrain {
     const dot = loadDotEnv();
     const geminiKey = process.env.GEMINI_API_KEY || dot.GEMINI_API_KEY || '';
     const geminiModel = process.env.GEMINI_MODEL || dot.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+    const anthropicKey = process.env.ANTHROPIC_API_KEY || dot.ANTHROPIC_API_KEY || '';
+    const anthropicStrategistModel =
+      process.env.ANTHROPIC_STRATEGIST_MODEL || dot.ANTHROPIC_STRATEGIST_MODEL || 'claude-sonnet-5-5';
+    const anthropicFastModel =
+      process.env.ANTHROPIC_FAST_MODEL || dot.ANTHROPIC_FAST_MODEL || 'claude-haiku-5-5';
+    const openaiKey = process.env.OPENAI_API_KEY || dot.OPENAI_API_KEY || '';
+    const openaiStrategistModel =
+      process.env.OPENAI_STRATEGIST_MODEL || dot.OPENAI_STRATEGIST_MODEL || 'gpt-5-mini';
+    const openaiFastModel =
+      process.env.OPENAI_FAST_MODEL || dot.OPENAI_FAST_MODEL || 'gpt-5-nano';
     const ollamaUrl = process.env.OLLAMA_URL || dot.OLLAMA_URL || '';
     const ollamaModel = process.env.OLLAMA_MODEL || dot.OLLAMA_MODEL || 'llama3.2';
 
-    if (geminiKey) return { mode: 'gemini', geminiKey, geminiModel };
-    if (ollamaUrl) return { mode: 'ollama', ollamaUrl, ollamaModel };
-    return { mode: 'starter' };
+    const fastMode = geminiKey
+      ? 'gemini'
+      : anthropicKey
+        ? 'anthropic'
+        : openaiKey
+          ? 'openai'
+          : ollamaUrl
+            ? 'ollama'
+            : 'starter';
+    const strategistMode = anthropicKey
+      ? 'anthropic'
+      : openaiKey
+        ? 'openai'
+        : geminiKey
+          ? 'gemini'
+          : ollamaUrl
+            ? 'ollama'
+            : 'starter';
+
+    return {
+      mode: fastMode,
+      fastMode,
+      strategistMode,
+      geminiKey,
+      geminiModel,
+      anthropicKey,
+      anthropicStrategistModel,
+      anthropicFastModel,
+      openaiKey,
+      openaiStrategistModel,
+      openaiFastModel,
+      ollamaUrl,
+      ollamaModel,
+    };
   }
 
   setBlueprint(idOrQuery, { announce = true, origin = null } = {}) {
@@ -211,9 +280,33 @@ export class SteveBrain {
       },
       activeQuest: quest ? { id: quest.id, title: quest.title, recommendedMode: quest.recommendedMode } : null,
       survival,
-      aiProvider: provider.mode,
-      model: provider.geminiModel || provider.ollamaModel || 'built-in-gamer-starter',
+      aiProvider: provider.fastMode,
+      fastModel:
+        provider.fastMode === 'gemini'
+          ? provider.geminiModel
+          : provider.fastMode === 'anthropic'
+            ? provider.anthropicFastModel
+            : provider.fastMode === 'openai'
+              ? provider.openaiFastModel
+              : provider.ollamaModel || 'starter',
+      strategistProvider: provider.strategistMode,
+      strategistModel:
+        provider.strategistMode === 'anthropic'
+          ? provider.anthropicStrategistModel
+          : provider.strategistMode === 'openai'
+            ? provider.openaiStrategistModel
+            : provider.strategistMode === 'gemini'
+              ? provider.geminiModel
+              : provider.ollamaModel || 'starter',
       ambientIntervalMs: this.ambientIntervalMs,
+      strategistIntervalMs: this.strategistIntervalMs,
+      memoryVault: {
+        dir: this.memory.dir,
+        dangerZones: this.memory.state.dangerZones.length,
+        journalEntries: this.memory.state.journal.length,
+        lessons: this.memory.state.lessons.length,
+        lastPlan: this.memory.state.lastPlan,
+      },
       protectedZones: this.rules.data.protectedZones.map((z) => z.name),
       approvedBuildZones: this.rules.data.approvedBuildZones.map((z) => z.name),
       storageChests: (this.rules.data.storageChests || []).map((c) => `${c.name} (${c.x},${c.y},${c.z})`),
@@ -331,25 +424,63 @@ export class SteveBrain {
     if (this.bot.state !== 'spawned') return;
     this.currentObjective = null;
     this.lastActiveActionAt = Date.now();
+    this.memory.bumpStat('deaths', 1);
+    const deathPos = this.lastObservedPos;
+    if (deathPos) {
+      this.memory.recordDangerZone(deathPos, 'Died here — avoid ravine/ambush', 8);
+    }
     const coords = position ? `(${Math.round(position.x)}, ${Math.round(position.y)}, ${Math.round(position.z)})` : 'spawn';
+    this.memory.addJournalEntry(
+      `Respawned at ${coords} (${Math.round(health ?? 20)} HP) after dying${deathPos ? ` near (${Math.round(deathPos.x)},${Math.round(deathPos.y)},${Math.round(deathPos.z)})` : ''}. Logged hazard to Danger-Zones!`,
+      'respawn'
+    );
     const lines = [
       `oof i just got sent to the respawn screen lol... IM BACK at ${coords} with ${Math.round(health ?? 20)} hp lets go!`,
-      `bruh that death did NOT count!! respawned at ${coords} full hp, time to get my grind back on!`,
+      `bruh that death did NOT count!! respawned at ${coords} full hp, logged that spot to my Obsidian danger-zones!`,
       `respawned at ${coords}!! ok round 2, no more taking Ls fr`,
     ];
     this.say(randomPick(lines), { allowDuplicate: true });
+    // Ask Claude Sonnet Strategist for a smart post-respawn recovery plan!
+    setTimeout(() => {
+      this.runStrategistCycle('post_respawn_recovery').catch((err) =>
+        this.log(`Post-respawn strategist error: ${err?.message || err}`)
+      );
+    }, 3000);
   }
 
   start() {
     this.enabled = true;
     this.stopTimers();
+    this.memory.setIdentity({
+      botName: this.bot.profile?.name || this.bot.configuredUsername,
+      realmName: this.rules.data.realmName,
+    });
+    this.memory.save(this.rules.getSummary());
+
     this.ambientTimer = setInterval(() => {
       this.onAmbientTick().catch((err) => this.log(`Ambient tick error: ${err?.message || err}`));
     }, this.ambientIntervalMs);
     this.behaviorTimer = setInterval(() => {
       this.onBehaviorTick().catch((err) => this.log(`Behavior tick error: ${err?.message || err}`));
     }, 2200);
-    this.log(`Brain started (provider: ${this.getProviderConfig().mode}, mode: ${this.mode})`);
+    this.strategistTimer = setInterval(() => {
+      this.runStrategistCycle('scheduled_review').catch((err) =>
+        this.log(`Strategist tick error: ${err?.message || err}`)
+      );
+    }, this.strategistIntervalMs);
+
+    const p = this.getProviderConfig();
+    this.log(
+      `Brain started (fast: ${p.fastMode}/${p.geminiModel || p.anthropicFastModel}, strategist: ${p.strategistMode}/${p.anthropicStrategistModel || p.openaiStrategistModel || p.geminiModel}, mode: ${this.mode}, vault: ${this.memory.dir})`
+    );
+    // Run an initial Strategist review 18 seconds after spawn so Claude Sonnet kicks off a smart plan right away!
+    setTimeout(() => {
+      if (this.enabled && this.bot.state === 'spawned') {
+        this.runStrategistCycle('startup_briefing').catch((err) =>
+          this.log(`Startup strategist error: ${err?.message || err}`)
+        );
+      }
+    }, 18000);
     return this.getStatus();
   }
 
@@ -372,6 +503,10 @@ export class SteveBrain {
     if (this.behaviorTimer) {
       clearInterval(this.behaviorTimer);
       this.behaviorTimer = null;
+    }
+    if (this.strategistTimer) {
+      clearInterval(this.strategistTimer);
+      this.strategistTimer = null;
     }
   }
 
@@ -427,10 +562,17 @@ export class SteveBrain {
         }
       }
 
-      // Greet newly spotted players
+      // Record last alive position so if Steve dies we log exact death coords to Obsidian Danger-Zones!
+      this.lastObservedPos = { ...this.bot.position };
+
+      // Greet newly spotted players & sync them to Steve's Obsidian Second Brain
       for (const p of this.bot.getStatus().players) {
+        if (p.username) {
+          this.memory.recordPlayerSighting(p.username, p.position);
+        }
         if (p.username && !this.seenPlayers.has(p.username)) {
           this.seenPlayers.add(p.username);
+          this.memory.save(this.rules.getSummary());
           const owner = this.rules.data.ownerGamertag || 'Player1';
           if (p.username.toLowerCase() !== owner.toLowerCase() && this.seenPlayers.size > 1) {
             this.say(`yo whats up ${p.username}!! welcome to the squad!`);
@@ -759,7 +901,10 @@ export class SteveBrain {
 
     const res = await this.bot.depositExcessToChest(chest, { keepBuildBlocks });
     if (res.deposited > 0) {
+      this.memory.bumpStat('stacksDeposited', res.deposited);
       const summary = res.items.slice(0, 4).map((i) => `${i.count}x ${i.name}`).join(', ');
+      this.memory.addJournalEntry(`Deposited ${res.deposited} stack(s) into ${chest.name} (${summary}).`, 'loot');
+      this.memory.save(this.rules.getSummary());
       if (announce) {
         this.say(`stashed ${res.deposited} stack(s) into ${chest.name} (${summary})! pockets clean!`, { allowDuplicate: true });
       }
@@ -822,7 +967,10 @@ export class SteveBrain {
 
     const res = await this.bot.withdrawResourcesFromChest(chest, opts);
     if (res.taken > 0) {
+      this.memory.bumpStat('stacksRestocked', res.taken);
       const summary = res.items.slice(0, 4).map((i) => `${i.count}x ${i.name}`).join(', ');
+      this.memory.addJournalEntry(`Restocked ${res.taken} stack(s) from ${chest.name} (${summary}).`, 'supply');
+      this.memory.save(this.rules.getSummary());
       if (announce) {
         this.say(`grabbed ${res.taken} stack(s) from ${chest.name} (${summary})! ready to build!`, { allowDuplicate: true });
       }
@@ -1001,11 +1149,15 @@ export class SteveBrain {
         const nextCursor = curBase.cursor + 1;
         curBase = this.rules.setSteveBase({ ...curBase, cursor: nextCursor, completed: nextCursor >= bp.blocks.length });
         placedInBurst++;
+        if (res.placed) this.memory.bumpStat('blocksPlaced', 1);
         this.lastActiveActionAt = Date.now();
         this.log(`SteveBase [${nextCursor}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`);
         if (nextCursor === 1) {
+          this.memory.addJournalEntry(`Started building my personal survival base at (${curBase.origin.x},${curBase.origin.y},${curBase.origin.z}).`, 'build');
           this.say(`laying the first blocks of my own survival base at (${curBase.origin.x},${curBase.origin.y},${curBase.origin.z})!!`, { allowDuplicate: true });
         } else if (nextCursor % 20 === 0 && nextCursor < bp.blocks.length) {
+          this.memory.addJournalEntry(`Reached ${nextCursor}/${bp.blocks.length} blocks on my survival base!`, 'build');
+          this.memory.save(this.rules.getSummary());
           this.say(`my base is coming along!! ${nextCursor}/${bp.blocks.length} blocks placed so far!`, { allowDuplicate: true });
         }
       } catch (err) {
@@ -1095,14 +1247,30 @@ export class SteveBrain {
   async doFreeRoamStep(owner, leashRadius = 24) {
     const chief = this.bot.findPlayer(owner);
     const anchor = chief?.position || this.roamAnchor || this.bot.position;
-    const angle = Math.random() * Math.PI * 2;
-    const dist = 4 + Math.random() * 8;
-    let tx = this.bot.position.x + Math.cos(angle) * dist;
-    let tz = this.bot.position.z + Math.sin(angle) * dist;
 
-    if (Math.hypot(tx - anchor.x, tz - anchor.z) > leashRadius) {
-      tx = anchor.x + (Math.random() - 0.5) * 10;
-      tz = anchor.z + (Math.random() - 0.5) * 10;
+    // If Steve is standing right inside a recorded Danger Zone (past death ravine!), actively steer AWAY from it!
+    const inDanger = this.memory.isNearDangerZone(this.bot.position, 0);
+    let tx = this.bot.position.x;
+    let tz = this.bot.position.z;
+    if (inDanger) {
+      const awayX = this.bot.position.x - inDanger.x || 1;
+      const awayZ = this.bot.position.z - inDanger.z || 1;
+      const mag = Math.hypot(awayX, awayZ) || 1;
+      tx = this.bot.position.x + (awayX / mag) * 10;
+      tz = this.bot.position.z + (awayZ / mag) * 10;
+      this.log(`Danger-Zone avoidance: steering away from (${inDanger.x},${inDanger.y},${inDanger.z}) -> (${tx.toFixed(1)},${tz.toFixed(1)})`);
+    } else {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = 4 + Math.random() * 8;
+        tx = this.bot.position.x + Math.cos(angle) * dist;
+        tz = this.bot.position.z + Math.sin(angle) * dist;
+        if (Math.hypot(tx - anchor.x, tz - anchor.z) > leashRadius) {
+          tx = anchor.x + (Math.random() - 0.5) * 10;
+          tz = anchor.z + (Math.random() - 0.5) * 10;
+        }
+        if (!this.memory.isNearDangerZone({ x: tx, y: this.bot.position.y, z: tz }, 2)) break;
+      }
     }
 
     await this.bot.walkTo({ x: tx, z: tz, stopRadius: 1.5, maxDurationMs: 3800 });
@@ -1344,7 +1512,35 @@ export class SteveBrain {
 
     try {
       if (cmd === 'help') {
-        this.say('cmds: !mybase, !setsupply, !restock, !setchest, !store, !objective, !mode, !eat, !blueprint, !quest, !protect, !buildzone, !inv');
+        this.say('cmds: !think, !memory, !note, !danger, !mybase, !setsupply, !restock, !setchest, !store, !objective, !mode, !eat, !quest, !inv');
+      } else if (cmd === 'think' || cmd === 'plan' || cmd === 'strategize') {
+        this.say('activating Claude Sonnet strategist brain + reading my Obsidian vault...', { allowDuplicate: true });
+        const plan = await this.runStrategistCycle(`manual_command_by_${sender}`, { force: true });
+        if (!plan) {
+          this.say('strategist is busy or offline rn - check !memory for active models!', { allowDuplicate: true });
+        }
+      } else if (cmd === 'memory' || cmd === 'vault') {
+        const st = this.getStatus();
+        const mv = st.memoryVault;
+        this.say(`brain: fast=${st.fastModel} | strategist=${st.strategistModel} | vault: ${mv.journalEntries} diary, ${mv.lessons} lessons, ${mv.dangerZones} danger zones!`, { allowDuplicate: true });
+      } else if (cmd === 'note' || cmd === 'journal') {
+        const noteText = parts.slice(1).join(' ').trim();
+        if (!noteText) {
+          this.say('usage: !note <anything u want me to save in my Obsidian Survival-Journal!>', { allowDuplicate: true });
+        } else {
+          this.memory.addJournalEntry(`[Note from ${sender}] ${noteText}`, 'player_note');
+          this.memory.recordPlayerSighting(sender, refPos, noteText);
+          this.memory.save(this.rules.getSummary());
+          this.say(`saved to my Obsidian Second Brain: "${noteText.slice(0, 95)}"`, { allowDuplicate: true });
+        }
+      } else if (cmd === 'danger' || cmd === 'dangers') {
+        const dz = this.memory.state.dangerZones;
+        if (!dz.length) {
+          this.say('zero danger zones logged yet - staying alive!', { allowDuplicate: true });
+        } else {
+          const list = dz.slice(-4).map((d) => `(${d.x},${d.y},${d.z})`).join(', ');
+          this.say(`auto-avoiding ${dz.length} danger zone(s): ${list}`, { allowDuplicate: true });
+        }
       } else if (cmd === 'setsupply' || cmd === 'homechest' || cmd === 'supply') {
         const name = arg1 && isNaN(Number(arg1)) ? arg1 : `HomeSupply${(this.rules.data.supplyChests?.length || 0) + 1}`;
         const coordOffset = arg1 && isNaN(Number(arg1)) ? 2 : 1;
@@ -1603,27 +1799,128 @@ export class SteveBrain {
       nearbyPlayers: nearby.players,
       nearbyDroppedItems: nearby.droppedItems.slice(0, 5),
       nearbyMobs: nearby.entities.slice(0, 6).map((e) => `${e.type.replace('minecraft:', '')} (${e.distance}m)`),
+      secondBrainMemory: this.memory.getContextSummary(),
       doNotRepeatTheseRecentLines: this.recentSpoken.slice(-5),
     };
+  }
+
+  /**
+   * Tier-1 Fast Brain helper: uses Gemini Flash-Lite ($0 free tier) first, with seamless
+   * failover to Claude Haiku 5.5 or OpenAI GPT-5-nano if Gemini ever hits 503/429!
+   */
+  async askFastBrain(prompt) {
+    const provider = this.getProviderConfig();
+    if (provider.geminiKey) {
+      try {
+        return await this.askGemini(provider, prompt);
+      } catch (err) {
+        this.log(`Gemini fast tier failed (${err?.message || err}), trying paid fast fallback...`);
+        if (provider.anthropicKey) {
+          return await this.askAnthropic(provider, prompt, { model: provider.anthropicFastModel, system: this.persona, maxTokens: 220 });
+        }
+        if (provider.openaiKey) {
+          return await this.askOpenAI(provider, prompt, { model: provider.openaiFastModel, system: this.persona, maxTokens: 220 });
+        }
+        throw err;
+      }
+    }
+    if (provider.anthropicKey) {
+      return await this.askAnthropic(provider, prompt, { model: provider.anthropicFastModel, system: this.persona, maxTokens: 220 });
+    }
+    if (provider.openaiKey) {
+      return await this.askOpenAI(provider, prompt, { model: provider.openaiFastModel, system: this.persona, maxTokens: 220 });
+    }
+    if (provider.ollamaUrl) {
+      return await this.askOllama(provider, prompt);
+    }
+    return null;
+  }
+
+  /**
+   * Tier-2 Deep Strategist Brain (Claude Sonnet 5.5 / OpenAI GPT-5-mini / Gemini):
+   * Reads Steve's full Obsidian Second Brain + world state, picks the smartest multi-step
+   * objective, logs survival journal entries & lessons to Obsidian, and announces his play!
+   */
+  async runStrategistCycle(triggerReason = 'scheduled', { force = false } = {}) {
+    if (!this.enabled || this.strategistBusy || this.bot.state !== 'spawned' || this.mode === 'afk') return null;
+    if (this.bot.isDead) return null;
+    if (!force && Date.now() - this.lastStrategistAt < 45000) return null;
+    const status = this.bot.getStatus();
+    if (!force && !status.players.length) return null; // Save $0 when nobody is online!
+
+    const provider = this.getProviderConfig();
+    if (provider.strategistMode === 'starter') return null;
+
+    this.strategistBusy = true;
+    this.lastStrategistAt = Date.now();
+    try {
+      const prompt = `STRATEGIST REVIEW (trigger: ${triggerReason}). Analyze LIVE WORLD STATE and secondBrainMemory (Obsidian vault). Decide Steve's highest-value next objective, avoid all dangerZonesToAvoid, write a crisp Obsidian journalEntry/lesson if notable, and return strict JSON.`;
+      let plan = null;
+      let usedModel = '';
+
+      if (provider.strategistMode === 'anthropic') {
+        usedModel = provider.anthropicStrategistModel;
+        plan = await this.askAnthropic(provider, prompt, {
+          model: usedModel,
+          system: STRATEGIST_SYSTEM_PROMPT,
+          maxTokens: 320,
+          usePromptCache: true,
+        });
+      } else if (provider.strategistMode === 'openai') {
+        usedModel = provider.openaiStrategistModel;
+        plan = await this.askOpenAI(provider, prompt, {
+          model: usedModel,
+          system: STRATEGIST_SYSTEM_PROMPT,
+          maxTokens: 320,
+        });
+      } else if (provider.strategistMode === 'gemini') {
+        usedModel = provider.geminiModel;
+        plan = await this.askGemini(provider, prompt, { system: STRATEGIST_SYSTEM_PROMPT });
+      } else if (provider.strategistMode === 'ollama') {
+        usedModel = provider.ollamaModel;
+        plan = await this.askOllama(provider, prompt);
+      }
+
+      if (!plan) return null;
+      plan.model = usedModel;
+      this.memory.recordPlan(plan, this.rules.getSummary());
+      this.log(`Strategist (${usedModel}) [${triggerReason}] -> objective=${plan.objective} | "${plan.planTitle}" | ${plan.reason}`);
+
+      const validObj = ['mybase', 'harvest', 'restock', 'store_loot', 'collect', 'build', 'guard', 'scout', 'follow', 'freeroam'];
+      if ((this.mode === 'casual' || force) && plan.objective && validObj.includes(plan.objective)) {
+        if (this.mode !== 'casual' && force) this.mode = 'casual';
+        this.setCasualObjective(plan.objective, {
+          title: plan.planTitle || `Strategist: ${plan.objective}`,
+          reason: plan.reason || `Planned by ${usedModel}`,
+          durationMs: 120000,
+          announce: false,
+        });
+      }
+      if (plan.say) {
+        this.say(plan.say, { allowDuplicate: force });
+      }
+      return plan;
+    } catch (err) {
+      this.log(`Strategist (${provider.strategistMode}) error: ${err?.message || err}`);
+      return null;
+    } finally {
+      this.strategistBusy = false;
+    }
   }
 
   async respondToPlayer(sender, message) {
     if (this.busy) return;
     this.busy = true;
     try {
-      const provider = this.getProviderConfig();
-      if (provider.mode === 'gemini') {
-        const decision = await this.askGemini(
-          provider,
-          `${sender} just typed in Minecraft chat: "${message}". Reply like a hilarious real Minecraft gamer buddy! If they ask to switch modes (${VALID_MODES.join('/')}), set action="set_mode" and mode="<mode>".`
-        );
-        await this.executeDecision(sender, decision, { allowDuplicate: true });
-      } else if (provider.mode === 'ollama') {
-        const decision = await this.askOllama(provider, `${sender} said: "${message}". Reply casually like a gamer.`);
+      this.memory.recordPlayerSighting(sender, this.bot.findPlayer(sender)?.position || null);
+      const decision = await this.askFastBrain(
+        `${sender} just typed in Minecraft chat: "${message}". Reply like a hilarious real Minecraft gamer buddy! If they ask to switch modes (${VALID_MODES.join('/')}), set action="set_mode" and mode="<mode>".`
+      );
+      if (decision) {
         await this.executeDecision(sender, decision, { allowDuplicate: true });
       } else {
-        const decision = this.starterReply(sender, message);
-        await this.executeDecision(sender, decision, { allowDuplicate: true });
+        const fallback = this.starterReply(sender, message);
+        await this.executeDecision(sender, fallback, { allowDuplicate: true });
       }
     } catch (err) {
       this.log(`Brain reply error: ${err?.message || err}`);
@@ -1633,42 +1930,38 @@ export class SteveBrain {
   }
 
   async onAmbientTick() {
-    if (!this.enabled || this.busy || this.bot.state !== 'spawned' || this.mode === 'afk') return;
+    if (!this.enabled || this.busy || this.bot.state !== 'spawned' || this.mode === 'afk' || this.bot.isDead) return;
     if (Date.now() - this.lastSpokeAt < 50000) return;
     const status = this.bot.getStatus();
     if (!status.players.length) return;
 
     this.busy = true;
     try {
-      const provider = this.getProviderConfig();
       const topics = [
         'Pitch one fun build blueprint from blueprintCatalog (like campfire_lounge, mini_storage_barn, brictora_autofarm_tier2, animal_pen, watch_post, beacon_monument) and ask what the squad thinks!',
         'Suggest starting a fun co-op quest from availableQuests (like mob_patrol, loot_goblin, animal_ranch, wild_lumber, dance_party)!',
         'Drop a funny Minecraft gamer observation, hot take, or joke about your gear, hunger, or surroundings!',
         'Check your survivalProgress (missing tools/stations) and make a playful gamer remark about finishing your kit!',
-        'Pick your next self-directed objective (collect / build / store_loot / scout / follow / freeroam) in the "objective" field based on your inventory, nearestStorageChest, and activeBlueprint, and tell the squad what play youre making!',
+        'Reference something from your secondBrainMemory (like your recent survival journal, lessons learned, or Steve cabin progress) and drop a funny gamer comment!',
       ];
       const angle = topics[Math.floor(Math.random() * topics.length)];
       const prompt =
         this.mode === 'casual'
-          ? `CASUAL FREE-WILL OBJECTIVE TICK. ${angle} Pick a fresh topic — DO NOT repeat anything in doNotRepeatTheseRecentLines.`
+          ? `CASUAL FREE-WILL BANTER TICK. ${angle} Pick a fresh topic — DO NOT repeat anything in doNotRepeatTheseRecentLines.`
           : `ACTIVE MODE: ${this.mode.toUpperCase()}. ${angle} Keep it short, hilarious gamer chat, and DO NOT repeat doNotRepeatTheseRecentLines.`;
 
-      if (provider.mode === 'gemini') {
-        const decision = await this.askGemini(provider, prompt);
+      const decision = await this.askFastBrain(prompt);
+      if (decision) {
         const pickedObj = decision.objective || decision.mode;
-        if (this.mode === 'casual' && pickedObj && ['mybase', 'restock', 'collect', 'build', 'store_loot', 'guard', 'scout', 'freeroam', 'follow'].includes(pickedObj)) {
+        if (this.mode === 'casual' && !this.currentObjective && pickedObj && ['mybase', 'restock', 'collect', 'build', 'store_loot', 'guard', 'scout', 'freeroam', 'follow'].includes(pickedObj)) {
           this.setCasualObjective(pickedObj, {
             title: decision.thought || `AI-chosen ${pickedObj}`,
-            reason: 'Chosen by Gemini brain on casual tick',
+            reason: 'Chosen on casual banter tick',
             durationMs: 75000,
             announce: false,
           });
           decision.action = decision.action === 'set_mode' ? 'none' : decision.action;
         }
-        await this.executeDecision(this.rules.data.ownerGamertag, decision);
-      } else if (provider.mode === 'ollama') {
-        const decision = await this.askOllama(provider, prompt);
         await this.executeDecision(this.rules.data.ownerGamertag, decision);
       } else {
         this.say(randomPick([...GAMER_QUIPS, ...BUILD_IDEAS]));
@@ -1705,12 +1998,12 @@ export class SteveBrain {
     return { say: cleaned.slice(0, 130), action: 'none' };
   }
 
-  async askGemini(provider, prompt) {
+  async askGemini(provider, prompt, { system = null } = {}) {
     const ctx = this.buildWorldContext();
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(provider.geminiModel)}:generateContent?key=${encodeURIComponent(provider.geminiKey)}`;
     const recent = this.conversationHistory.slice(-8).map((m) => `${m.role}: ${m.text}`).join('\n');
     const body = {
-      systemInstruction: { parts: [{ text: this.persona }] },
+      systemInstruction: { parts: [{ text: system || this.persona }] },
       contents: [
         {
           role: 'user',
@@ -1722,8 +2015,8 @@ export class SteveBrain {
         },
       ],
       generationConfig: {
-        temperature: 0.95,
-        maxOutputTokens: 220,
+        temperature: 0.9,
+        maxOutputTokens: 280,
         responseMimeType: 'application/json',
       },
     };
@@ -1742,6 +2035,70 @@ export class SteveBrain {
     }
     const json = await res.json();
     const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    return this.parseModelJson(text);
+  }
+
+  async askAnthropic(provider, prompt, { model, system = null, maxTokens = 300, usePromptCache = false } = {}) {
+    const ctx = this.buildWorldContext();
+    const recent = this.conversationHistory.slice(-8).map((m) => `${m.role}: ${m.text}`).join('\n');
+    const systemText = system || this.persona;
+    const body = {
+      model: model || provider.anthropicStrategistModel || 'claude-sonnet-5-5',
+      max_tokens: maxTokens,
+      system: usePromptCache
+        ? [{ type: 'text', text: systemText, cache_control: { type: 'ephemeral' } }]
+        : systemText,
+      messages: [
+        {
+          role: 'user',
+          content: `LIVE WORLD STATE:\n${JSON.stringify(ctx)}\n\nRECENT CHAT:\n${recent || '(none)'}\n\nTASK:\n${prompt}`,
+        },
+      ],
+    };
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': provider.anthropicKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      throw new Error(`Anthropic API HTTP ${res.status}: ${await res.text()}`);
+    }
+    const json = await res.json();
+    const text = (json?.content || []).map((c) => c.text || '').join('\n');
+    return this.parseModelJson(text);
+  }
+
+  async askOpenAI(provider, prompt, { model, system = null, maxTokens = 300 } = {}) {
+    const ctx = this.buildWorldContext();
+    const recent = this.conversationHistory.slice(-8).map((m) => `${m.role}: ${m.text}`).join('\n');
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${provider.openaiKey}`,
+      },
+      body: JSON.stringify({
+        model: model || provider.openaiStrategistModel || 'gpt-5-mini',
+        max_completion_tokens: maxTokens,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: system || this.persona },
+          {
+            role: 'user',
+            content: `LIVE WORLD STATE:\n${JSON.stringify(ctx)}\n\nRECENT CHAT:\n${recent || '(none)'}\n\nTASK:\n${prompt}`,
+          },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`OpenAI API HTTP ${res.status}: ${await res.text()}`);
+    }
+    const json = await res.json();
+    const text = json?.choices?.[0]?.message?.content || '';
     return this.parseModelJson(text);
   }
 
