@@ -81,6 +81,7 @@ export class BedrockRealmBot {
     this.rules = options.rules || null;
     this.onChat = options.onChat || null;
     this.onHealthChange = options.onHealthChange || null;
+    this.onRespawn = options.onRespawn || null;
 
     this.client = null;
     this.state = 'disconnected'; // disconnected | connecting | spawned
@@ -106,6 +107,9 @@ export class BedrockRealmBot {
     this.pendingTeleportAck = false;
     this.health = null;
     this.hunger = null;
+    this.isDead = false;
+    this.lastRespawnPosition = null;
+    this.lastRespawnAttemptAt = 0;
 
     // Item registry, recipe index, block runtime cache & inventory tracking
     this.itemIdToName = new Map();
@@ -380,21 +384,40 @@ export class BedrockRealmBot {
       });
 
       client.on('respawn', (packet) => {
-        if (packet.state === 1 && packet.position) {
-          const py = toNumber(packet.position.y);
-          if (py < 32000) {
-            this.position = {
-              x: toNumber(packet.position.x),
-              y: py,
-              z: toNumber(packet.position.z),
-            };
-          }
+        const py = packet.position ? toNumber(packet.position.y) : 99999;
+        const validPos = packet.position && py < 32000 && py > -200;
+        if (validPos) {
+          this.lastRespawnPosition = {
+            x: toNumber(packet.position.x),
+            y: py,
+            z: toNumber(packet.position.z),
+          };
+          this.position = { ...this.lastRespawnPosition };
+        }
+        this.log(`Received respawn packet (state=${packet.state}, pos=${validPos ? `${this.position.x.toFixed(1)},${this.position.y.toFixed(1)},${this.position.z.toFixed(1)}` : 'searching'})`);
+
+        if (packet.state === 0 && this.state === 'spawned') {
+          this.isDead = true;
+          this.cancelWalkTarget();
+          this.moveControl.followPlayer = null;
+        } else if (packet.state === 1 && packet.position) {
           if (this.state !== 'spawned') {
+            // Initial world join handshake
             client.queue('respawn', {
               position: packet.position,
               state: 2,
               runtime_entity_id: this.runtimeEntityId,
             });
+          } else {
+            // In-game death respawn! Wait briefly then press Respawn automatically!
+            this.isDead = true;
+            this.cancelWalkTarget();
+            this.moveControl.followPlayer = null;
+            setTimeout(() => {
+              if (this.client === client && (this.isDead || (this.health != null && this.health <= 0))) {
+                this.respawn();
+              }
+            }, 1000);
           }
         }
       });
@@ -531,7 +554,26 @@ export class BedrockRealmBot {
           if (attr.name === 'minecraft:health') {
             const prev = this.health;
             this.health = Number(attr.current);
-            if (prev != null && this.health < prev && this.onHealthChange) {
+            if (this.health <= 0) {
+              const wasAlive = !this.isDead;
+              this.isDead = true;
+              this.cancelWalkTarget();
+              this.moveControl.followPlayer = null;
+              if (wasAlive) {
+                this.log(`Steve died (hp=${this.health})! Scheduling auto-respawn...`);
+                setTimeout(() => {
+                  if (this.client === client && (this.isDead || (this.health != null && this.health <= 0))) {
+                    this.respawn();
+                  }
+                }, 1200);
+              }
+            } else if (this.isDead && this.health > 0) {
+              this.isDead = false;
+              this.log(`Respawned back to life with ${this.health} HP at (${this.position.x.toFixed(1)}, ${this.position.y.toFixed(1)}, ${this.position.z.toFixed(1)})!`);
+              if (this.onRespawn) {
+                Promise.resolve(this.onRespawn({ position: { ...this.position }, health: this.health })).catch(() => {});
+              }
+            } else if (prev != null && this.health < prev && this.onHealthChange) {
               Promise.resolve(this.onHealthChange(prev, this.health)).catch(() => {});
             }
           }
@@ -991,6 +1033,36 @@ export class BedrockRealmBot {
       });
     } catch (err) {
       this.log(`player_auth_input send error: ${err?.message || err}`);
+    }
+  }
+
+  /**
+   * Press the Respawn button on Bedrock 1.26.x after dying (sends both respawn state=2 & player_action respawn).
+   */
+  respawn() {
+    if (!this.client) return { sent: false, reason: 'Not connected' };
+    this.lastRespawnAttemptAt = Date.now();
+    this.cancelWalkTarget();
+    this.moveControl.followPlayer = null;
+    const pos = this.lastRespawnPosition || this.position || { x: 0, y: 64, z: 0 };
+    try {
+      this.client.queue('respawn', {
+        position: { x: toNumber(pos.x), y: toNumber(pos.y), z: toNumber(pos.z) },
+        state: 2,
+        runtime_entity_id: this.runtimeEntityId,
+      });
+      this.client.queue('player_action', {
+        runtime_entity_id: this.runtimeEntityId,
+        action: 'respawn',
+        position: { x: 0, y: 0, z: 0 },
+        result_position: { x: 0, y: 0, z: 0 },
+        face: -1,
+      });
+      this.log(`Sent auto-respawn (state=2 + player_action respawn) at (${toNumber(pos.x).toFixed(1)}, ${toNumber(pos.y).toFixed(1)}, ${toNumber(pos.z).toFixed(1)})`);
+      return { sent: true, position: pos };
+    } catch (err) {
+      this.log(`respawn error: ${err?.message || err}`);
+      return { sent: false, error: err?.message || String(err) };
     }
   }
 
