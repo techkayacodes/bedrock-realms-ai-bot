@@ -219,16 +219,16 @@ export const BLUEPRINTS = {
 
   steve_base: {
     id: 'steve_base',
-    name: "Steve's Furnished Survival Base (9x9)",
+    name: "Steve's Furnished 9x9 Shelter (Floor + Door + Corners + Roof)",
     category: 'base',
     inspirationUrl: 'https://brictora.build',
-    vibe: '9x9 survival cabin with timber corner pillars, framed windows, roof trim, and 4 dedicated interior corner bays (NW: crafting table & furnaces, NE: double storage chests, SW: bed & torch alcove, SE: utility/light corner)',
-    dimensions: { width: 9, depth: 9, height: 4 },
+    vibe: '9x9 survival house with a FULL solid wood floor, 3-wide front entry porch, real doorway (+ door if held), 4 dedicated interior corner bays (NW: crafting table & furnaces, NE: double chests, SW: bed & torch, SE: light), windows, and roof beams',
+    dimensions: { width: 9, depth: 10, height: 5 },
     materialsNeeded: {
-      stone_bricks: 64,
-      cobblestone: 48,
-      spruce_planks: 48,
-      spruce_log: 16,
+      stone_bricks: 80,
+      spruce_planks: 96,
+      spruce_log: 20,
+      spruce_door: 1,
       crafting_table: 1,
       furnace: 2,
       chest: 2,
@@ -236,43 +236,63 @@ export const BLUEPRINTS = {
       torch: 4,
     },
     blocks: [
-      // Layer 0 (dy=0): Stone/cobble perimeter foundation with corner timber pillars & front doorway (dx=4, dz=8)
+      // === LAYER 0 (dy=0): FULL SOLID FOUNDATION + WOODEN FLOOR DECK + FRONT ENTRY PORCH! ===
+      // Perimeter stone/cobble foundation ring
       { dx: 0, dy: 0, dz: 0, tag: 'trim' }, { dx: 1, dy: 0, dz: 0, tag: 'wall' }, { dx: 2, dy: 0, dz: 0, tag: 'wall' }, { dx: 3, dy: 0, dz: 0, tag: 'wall' }, { dx: 4, dy: 0, dz: 0, tag: 'wall' }, { dx: 5, dy: 0, dz: 0, tag: 'wall' }, { dx: 6, dy: 0, dz: 0, tag: 'wall' }, { dx: 7, dy: 0, dz: 0, tag: 'wall' }, { dx: 8, dy: 0, dz: 0, tag: 'trim' },
       { dx: 0, dy: 0, dz: 1, tag: 'wall' }, { dx: 0, dy: 0, dz: 2, tag: 'wall' }, { dx: 0, dy: 0, dz: 3, tag: 'wall' }, { dx: 0, dy: 0, dz: 4, tag: 'wall' }, { dx: 0, dy: 0, dz: 5, tag: 'wall' }, { dx: 0, dy: 0, dz: 6, tag: 'wall' }, { dx: 0, dy: 0, dz: 7, tag: 'wall' },
       { dx: 8, dy: 0, dz: 1, tag: 'wall' }, { dx: 8, dy: 0, dz: 2, tag: 'wall' }, { dx: 8, dy: 0, dz: 3, tag: 'wall' }, { dx: 8, dy: 0, dz: 4, tag: 'wall' }, { dx: 8, dy: 0, dz: 5, tag: 'wall' }, { dx: 8, dy: 0, dz: 6, tag: 'wall' }, { dx: 8, dy: 0, dz: 7, tag: 'wall' },
-      { dx: 0, dy: 0, dz: 8, tag: 'trim' }, { dx: 1, dy: 0, dz: 8, tag: 'wall' }, { dx: 2, dy: 0, dz: 8, tag: 'wall' }, { dx: 3, dy: 0, dz: 8, tag: 'wall' }, { dx: 5, dy: 0, dz: 8, tag: 'wall' }, { dx: 6, dy: 0, dz: 8, tag: 'wall' }, { dx: 7, dy: 0, dz: 8, tag: 'wall' }, { dx: 8, dy: 0, dz: 8, tag: 'trim' },
+      { dx: 0, dy: 0, dz: 8, tag: 'trim' }, { dx: 1, dy: 0, dz: 8, tag: 'wall' }, { dx: 2, dy: 0, dz: 8, tag: 'wall' }, { dx: 3, dy: 0, dz: 8, tag: 'wall' }, { dx: 4, dy: 0, dz: 8, tag: 'wood' }, { dx: 5, dy: 0, dz: 8, tag: 'wall' }, { dx: 6, dy: 0, dz: 8, tag: 'wall' }, { dx: 7, dy: 0, dz: 8, tag: 'wall' }, { dx: 8, dy: 0, dz: 8, tag: 'trim' },
+      // Solid 7x7 interior wooden floor (dx=1..7, dz=1..7)
+      { dx: 1, dy: 0, dz: 1, tag: 'wood' }, { dx: 2, dy: 0, dz: 1, tag: 'wood' }, { dx: 3, dy: 0, dz: 1, tag: 'wood' }, { dx: 4, dy: 0, dz: 1, tag: 'wood' }, { dx: 5, dy: 0, dz: 1, tag: 'wood' }, { dx: 6, dy: 0, dz: 1, tag: 'wood' }, { dx: 7, dy: 0, dz: 1, tag: 'wood' },
+      { dx: 1, dy: 0, dz: 2, tag: 'wood' }, { dx: 2, dy: 0, dz: 2, tag: 'wood' }, { dx: 3, dy: 0, dz: 2, tag: 'wood' }, { dx: 4, dy: 0, dz: 2, tag: 'wood' }, { dx: 5, dy: 0, dz: 2, tag: 'wood' }, { dx: 6, dy: 0, dz: 2, tag: 'wood' }, { dx: 7, dy: 0, dz: 2, tag: 'wood' },
+      { dx: 1, dy: 0, dz: 3, tag: 'wood' }, { dx: 2, dy: 0, dz: 3, tag: 'wood' }, { dx: 3, dy: 0, dz: 3, tag: 'wood' }, { dx: 4, dy: 0, dz: 3, tag: 'wood' }, { dx: 5, dy: 0, dz: 3, tag: 'wood' }, { dx: 6, dy: 0, dz: 3, tag: 'wood' }, { dx: 7, dy: 0, dz: 3, tag: 'wood' },
+      { dx: 1, dy: 0, dz: 4, tag: 'wood' }, { dx: 2, dy: 0, dz: 4, tag: 'wood' }, { dx: 3, dy: 0, dz: 4, tag: 'wood' }, { dx: 4, dy: 0, dz: 4, tag: 'wood' }, { dx: 5, dy: 0, dz: 4, tag: 'wood' }, { dx: 6, dy: 0, dz: 4, tag: 'wood' }, { dx: 7, dy: 0, dz: 4, tag: 'wood' },
+      { dx: 1, dy: 0, dz: 5, tag: 'wood' }, { dx: 2, dy: 0, dz: 5, tag: 'wood' }, { dx: 3, dy: 0, dz: 5, tag: 'wood' }, { dx: 4, dy: 0, dz: 5, tag: 'wood' }, { dx: 5, dy: 0, dz: 5, tag: 'wood' }, { dx: 6, dy: 0, dz: 5, tag: 'wood' }, { dx: 7, dy: 0, dz: 5, tag: 'wood' },
+      { dx: 1, dy: 0, dz: 6, tag: 'wood' }, { dx: 2, dy: 0, dz: 6, tag: 'wood' }, { dx: 3, dy: 0, dz: 6, tag: 'wood' }, { dx: 4, dy: 0, dz: 6, tag: 'wood' }, { dx: 5, dy: 0, dz: 6, tag: 'wood' }, { dx: 6, dy: 0, dz: 6, tag: 'wood' }, { dx: 7, dy: 0, dz: 6, tag: 'wood' },
+      { dx: 1, dy: 0, dz: 7, tag: 'wood' }, { dx: 2, dy: 0, dz: 7, tag: 'wood' }, { dx: 3, dy: 0, dz: 7, tag: 'wood' }, { dx: 4, dy: 0, dz: 7, tag: 'wood' }, { dx: 5, dy: 0, dz: 7, tag: 'wood' }, { dx: 6, dy: 0, dz: 7, tag: 'wood' }, { dx: 7, dy: 0, dz: 7, tag: 'wood' },
+      // Front 3-wide stone entry porch step (dz=9) leading right into the doorway (dx=4, dz=8)!
+      { dx: 3, dy: 0, dz: 9, tag: 'wall' }, { dx: 4, dy: 0, dz: 9, tag: 'wall' }, { dx: 5, dy: 0, dz: 9, tag: 'wall' },
 
-      // Interior Corner Alcoves (dy=0) — placed with real stations if Steve has them, or left cleanly open as dedicated bays!
-      // NW Workshop Corner (dx=1, dz=1..3): crafting table + 2 furnaces
-      { dx: 1, dy: 0, dz: 1, tag: 'crafting_table', optional: true },
-      { dx: 1, dy: 0, dz: 2, tag: 'furnace', optional: true },
-      { dx: 1, dy: 0, dz: 3, tag: 'furnace', optional: true },
-      // NE Storage Corner (dx=6..7, dz=1): double chest bay (auto-registered as SteveBaseChest!)
-      { dx: 6, dy: 0, dz: 1, tag: 'chest', optional: true },
-      { dx: 7, dy: 0, dz: 1, tag: 'chest', optional: true },
-      // SW Bedroom Corner (dx=1, dz=6..7): dedicated bed space + bedside torch
-      { dx: 1, dy: 0, dz: 7, tag: 'bed', optional: true },
-      { dx: 2, dy: 0, dz: 7, tag: 'light', optional: true },
-      // SE Utility / Light Corner (dx=7, dz=7)
-      { dx: 7, dy: 0, dz: 7, tag: 'light', optional: true },
+      // === LAYER 1 (dy=1): LOWER WALLS + OPEN WALKABLE DOORWAY + REAL DOOR + 4 DEDICATED CORNER BAYS! ===
+      { dx: 0, dy: 1, dz: 0, tag: 'trim' }, { dx: 1, dy: 1, dz: 0, tag: 'wall' }, { dx: 2, dy: 1, dz: 0, tag: 'wall' }, { dx: 3, dy: 1, dz: 0, tag: 'wall' }, { dx: 4, dy: 1, dz: 0, tag: 'wall' }, { dx: 5, dy: 1, dz: 0, tag: 'wall' }, { dx: 6, dy: 1, dz: 0, tag: 'wall' }, { dx: 7, dy: 1, dz: 0, tag: 'wall' }, { dx: 8, dy: 1, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 1, dz: 1, tag: 'wall' }, { dx: 0, dy: 1, dz: 2, tag: 'wall' }, { dx: 0, dy: 1, dz: 3, tag: 'wall' }, { dx: 0, dy: 1, dz: 4, tag: 'wall' }, { dx: 0, dy: 1, dz: 5, tag: 'wall' }, { dx: 0, dy: 1, dz: 6, tag: 'wall' }, { dx: 0, dy: 1, dz: 7, tag: 'wall' },
+      { dx: 8, dy: 1, dz: 1, tag: 'wall' }, { dx: 8, dy: 1, dz: 2, tag: 'wall' }, { dx: 8, dy: 1, dz: 3, tag: 'wall' }, { dx: 8, dy: 1, dz: 4, tag: 'wall' }, { dx: 8, dy: 1, dz: 5, tag: 'wall' }, { dx: 8, dy: 1, dz: 6, tag: 'wall' }, { dx: 8, dy: 1, dz: 7, tag: 'wall' },
+      // Front wall with open walkable doorway at dx=4, dz=8 (places real wooden door if Steve holds one!)
+      { dx: 0, dy: 1, dz: 8, tag: 'trim' }, { dx: 1, dy: 1, dz: 8, tag: 'wall' }, { dx: 2, dy: 1, dz: 8, tag: 'wall' }, { dx: 3, dy: 1, dz: 8, tag: 'trim' }, { dx: 4, dy: 1, dz: 8, tag: 'door', optional: true }, { dx: 5, dy: 1, dz: 8, tag: 'trim' }, { dx: 6, dy: 1, dz: 8, tag: 'wall' }, { dx: 7, dy: 1, dz: 8, tag: 'wall' }, { dx: 8, dy: 1, dz: 8, tag: 'trim' },
+      // Porch entrance flanking lights
+      { dx: 3, dy: 1, dz: 9, tag: 'light', optional: true }, { dx: 5, dy: 1, dz: 9, tag: 'light', optional: true },
+      // 4 Dedicated Interior Corner Bays sitting right ON TOP OF the solid wooden floor (dy=1)!
+      // NW Workshop Corner: crafting table + 2 furnaces
+      { dx: 1, dy: 1, dz: 1, tag: 'crafting_table', optional: true },
+      { dx: 1, dy: 1, dz: 2, tag: 'furnace', optional: true },
+      { dx: 1, dy: 1, dz: 3, tag: 'furnace', optional: true },
+      // NE Storage Corner: double chest bay (auto-registered!)
+      { dx: 6, dy: 1, dz: 1, tag: 'chest', optional: true },
+      { dx: 7, dy: 1, dz: 1, tag: 'chest', optional: true },
+      // SW Bedroom Alcove: dedicated bed + bedside torch
+      { dx: 1, dy: 1, dz: 7, tag: 'bed', optional: true },
+      { dx: 2, dy: 1, dz: 7, tag: 'light', optional: true },
+      // SE Utility Corner: light
+      { dx: 7, dy: 1, dz: 7, tag: 'light', optional: true },
 
-      // Layer 1 (dy=1): Wood plank walls with framed windows on N/W/E walls & doorway open at (dx=4, dz=8)
-      { dx: 0, dy: 1, dz: 0, tag: 'trim' }, { dx: 1, dy: 1, dz: 0, tag: 'wood' }, { dx: 2, dy: 1, dz: 0, tag: 'wood' }, { dx: 3, dy: 1, dz: 0, tag: 'glass', optional: true }, { dx: 4, dy: 1, dz: 0, tag: 'glass', optional: true }, { dx: 5, dy: 1, dz: 0, tag: 'glass', optional: true }, { dx: 6, dy: 1, dz: 0, tag: 'wood' }, { dx: 7, dy: 1, dz: 0, tag: 'wood' }, { dx: 8, dy: 1, dz: 0, tag: 'trim' },
-      { dx: 0, dy: 1, dz: 1, tag: 'wood' }, { dx: 0, dy: 1, dz: 2, tag: 'wood' }, { dx: 0, dy: 1, dz: 3, tag: 'glass', optional: true }, { dx: 0, dy: 1, dz: 4, tag: 'glass', optional: true }, { dx: 0, dy: 1, dz: 5, tag: 'glass', optional: true }, { dx: 0, dy: 1, dz: 6, tag: 'wood' }, { dx: 0, dy: 1, dz: 7, tag: 'wood' },
-      { dx: 8, dy: 1, dz: 1, tag: 'wood' }, { dx: 8, dy: 1, dz: 2, tag: 'wood' }, { dx: 8, dy: 1, dz: 3, tag: 'glass', optional: true }, { dx: 8, dy: 1, dz: 4, tag: 'glass', optional: true }, { dx: 8, dy: 1, dz: 5, tag: 'glass', optional: true }, { dx: 8, dy: 1, dz: 6, tag: 'wood' }, { dx: 8, dy: 1, dz: 7, tag: 'wood' },
-      { dx: 0, dy: 1, dz: 8, tag: 'trim' }, { dx: 1, dy: 1, dz: 8, tag: 'wood' }, { dx: 2, dy: 1, dz: 8, tag: 'wood' }, { dx: 3, dy: 1, dz: 8, tag: 'wood' }, { dx: 5, dy: 1, dz: 8, tag: 'wood' }, { dx: 6, dy: 1, dz: 8, tag: 'wood' }, { dx: 7, dy: 1, dz: 8, tag: 'wood' }, { dx: 8, dy: 1, dz: 8, tag: 'trim' },
+      // === LAYER 2 (dy=2): UPPER WALLS WITH FRAMED WINDOWS & 2-BLOCK-TALL DOORWAY OPENING! ===
+      { dx: 0, dy: 2, dz: 0, tag: 'trim' }, { dx: 1, dy: 2, dz: 0, tag: 'wood' }, { dx: 2, dy: 2, dz: 0, tag: 'wood' }, { dx: 3, dy: 2, dz: 0, tag: 'glass', optional: true }, { dx: 4, dy: 2, dz: 0, tag: 'glass', optional: true }, { dx: 5, dy: 2, dz: 0, tag: 'glass', optional: true }, { dx: 6, dy: 2, dz: 0, tag: 'wood' }, { dx: 7, dy: 2, dz: 0, tag: 'wood' }, { dx: 8, dy: 2, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 2, dz: 1, tag: 'wood' }, { dx: 0, dy: 2, dz: 2, tag: 'wood' }, { dx: 0, dy: 2, dz: 3, tag: 'glass', optional: true }, { dx: 0, dy: 2, dz: 4, tag: 'glass', optional: true }, { dx: 0, dy: 2, dz: 5, tag: 'glass', optional: true }, { dx: 0, dy: 2, dz: 6, tag: 'wood' }, { dx: 0, dy: 2, dz: 7, tag: 'wood' },
+      { dx: 8, dy: 2, dz: 1, tag: 'wood' }, { dx: 8, dy: 2, dz: 2, tag: 'wood' }, { dx: 8, dy: 2, dz: 3, tag: 'glass', optional: true }, { dx: 8, dy: 2, dz: 4, tag: 'glass', optional: true }, { dx: 8, dy: 2, dz: 5, tag: 'glass', optional: true }, { dx: 8, dy: 2, dz: 6, tag: 'wood' }, { dx: 8, dy: 2, dz: 7, tag: 'wood' },
+      // Notice dx=4, dz=8 is LEFT OPEN at dy=2 so the doorway is a real 2-block-tall walkable entryway!
+      { dx: 0, dy: 2, dz: 8, tag: 'trim' }, { dx: 1, dy: 2, dz: 8, tag: 'wood' }, { dx: 2, dy: 2, dz: 8, tag: 'wood' }, { dx: 3, dy: 2, dz: 8, tag: 'trim' }, { dx: 5, dy: 2, dz: 8, tag: 'trim' }, { dx: 6, dy: 2, dz: 8, tag: 'wood' }, { dx: 7, dy: 2, dz: 8, tag: 'wood' }, { dx: 8, dy: 2, dz: 8, tag: 'trim' },
 
-      // Layer 2 (dy=2): Full upper wall band & doorway lintel + corner timber pillars
-      { dx: 0, dy: 2, dz: 0, tag: 'trim' }, { dx: 1, dy: 2, dz: 0, tag: 'wood' }, { dx: 2, dy: 2, dz: 0, tag: 'wood' }, { dx: 3, dy: 2, dz: 0, tag: 'wood' }, { dx: 4, dy: 2, dz: 0, tag: 'wood' }, { dx: 5, dy: 2, dz: 0, tag: 'wood' }, { dx: 6, dy: 2, dz: 0, tag: 'wood' }, { dx: 7, dy: 2, dz: 0, tag: 'wood' }, { dx: 8, dy: 2, dz: 0, tag: 'trim' },
-      { dx: 0, dy: 2, dz: 1, tag: 'wood' }, { dx: 0, dy: 2, dz: 2, tag: 'wood' }, { dx: 0, dy: 2, dz: 3, tag: 'wood' }, { dx: 0, dy: 2, dz: 4, tag: 'wood' }, { dx: 0, dy: 2, dz: 5, tag: 'wood' }, { dx: 0, dy: 2, dz: 6, tag: 'wood' }, { dx: 0, dy: 2, dz: 7, tag: 'wood' },
-      { dx: 8, dy: 2, dz: 1, tag: 'wood' }, { dx: 8, dy: 2, dz: 2, tag: 'wood' }, { dx: 8, dy: 2, dz: 3, tag: 'wood' }, { dx: 8, dy: 2, dz: 4, tag: 'wood' }, { dx: 8, dy: 2, dz: 5, tag: 'wood' }, { dx: 8, dy: 2, dz: 6, tag: 'wood' }, { dx: 8, dy: 2, dz: 7, tag: 'wood' },
-      { dx: 0, dy: 2, dz: 8, tag: 'trim' }, { dx: 1, dy: 2, dz: 8, tag: 'wood' }, { dx: 2, dy: 2, dz: 8, tag: 'wood' }, { dx: 3, dy: 2, dz: 8, tag: 'wood' }, { dx: 4, dy: 2, dz: 8, tag: 'wood' }, { dx: 5, dy: 2, dz: 8, tag: 'wood' }, { dx: 6, dy: 2, dz: 8, tag: 'wood' }, { dx: 7, dy: 2, dz: 8, tag: 'wood' }, { dx: 8, dy: 2, dz: 8, tag: 'trim' },
+      // === LAYER 3 (dy=3): TOP WALL BEAM & DOORWAY LINTEL ===
+      { dx: 0, dy: 3, dz: 0, tag: 'trim' }, { dx: 1, dy: 3, dz: 0, tag: 'wood' }, { dx: 2, dy: 3, dz: 0, tag: 'wood' }, { dx: 3, dy: 3, dz: 0, tag: 'wood' }, { dx: 4, dy: 3, dz: 0, tag: 'wood' }, { dx: 5, dy: 3, dz: 0, tag: 'wood' }, { dx: 6, dy: 3, dz: 0, tag: 'wood' }, { dx: 7, dy: 3, dz: 0, tag: 'wood' }, { dx: 8, dy: 3, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 3, dz: 1, tag: 'wood' }, { dx: 0, dy: 3, dz: 2, tag: 'wood' }, { dx: 0, dy: 3, dz: 3, tag: 'wood' }, { dx: 0, dy: 3, dz: 4, tag: 'wood' }, { dx: 0, dy: 3, dz: 5, tag: 'wood' }, { dx: 0, dy: 3, dz: 6, tag: 'wood' }, { dx: 0, dy: 3, dz: 7, tag: 'wood' },
+      { dx: 8, dy: 3, dz: 1, tag: 'wood' }, { dx: 8, dy: 3, dz: 2, tag: 'wood' }, { dx: 8, dy: 3, dz: 3, tag: 'wood' }, { dx: 8, dy: 3, dz: 4, tag: 'wood' }, { dx: 8, dy: 3, dz: 5, tag: 'wood' }, { dx: 8, dy: 3, dz: 6, tag: 'wood' }, { dx: 8, dy: 3, dz: 7, tag: 'wood' },
+      { dx: 0, dy: 3, dz: 8, tag: 'trim' }, { dx: 1, dy: 3, dz: 8, tag: 'wood' }, { dx: 2, dy: 3, dz: 8, tag: 'wood' }, { dx: 3, dy: 3, dz: 8, tag: 'wood' }, { dx: 4, dy: 3, dz: 8, tag: 'wood' }, { dx: 5, dy: 3, dz: 8, tag: 'wood' }, { dx: 6, dy: 3, dz: 8, tag: 'wood' }, { dx: 7, dy: 3, dz: 8, tag: 'wood' }, { dx: 8, dy: 3, dz: 8, tag: 'trim' },
 
-      // Layer 3 (dy=3): Stone roof cornice trim & corner caps + top corner torches
-      { dx: 0, dy: 3, dz: 0, tag: 'trim' }, { dx: 1, dy: 3, dz: 0, tag: 'wall' }, { dx: 2, dy: 3, dz: 0, tag: 'wall' }, { dx: 3, dy: 3, dz: 0, tag: 'wall' }, { dx: 4, dy: 3, dz: 0, tag: 'wall' }, { dx: 5, dy: 3, dz: 0, tag: 'wall' }, { dx: 6, dy: 3, dz: 0, tag: 'wall' }, { dx: 7, dy: 3, dz: 0, tag: 'wall' }, { dx: 8, dy: 3, dz: 0, tag: 'trim' },
-      { dx: 0, dy: 3, dz: 1, tag: 'wall' }, { dx: 0, dy: 3, dz: 2, tag: 'wall' }, { dx: 0, dy: 3, dz: 3, tag: 'wall' }, { dx: 0, dy: 3, dz: 4, tag: 'wall' }, { dx: 0, dy: 3, dz: 5, tag: 'wall' }, { dx: 0, dy: 3, dz: 6, tag: 'wall' }, { dx: 0, dy: 3, dz: 7, tag: 'wall' },
-      { dx: 8, dy: 3, dz: 1, tag: 'wall' }, { dx: 8, dy: 3, dz: 2, tag: 'wall' }, { dx: 8, dy: 3, dz: 3, tag: 'wall' }, { dx: 8, dy: 3, dz: 4, tag: 'wall' }, { dx: 8, dy: 3, dz: 5, tag: 'wall' }, { dx: 8, dy: 3, dz: 6, tag: 'wall' }, { dx: 8, dy: 3, dz: 7, tag: 'wall' },
-      { dx: 0, dy: 3, dz: 8, tag: 'trim' }, { dx: 1, dy: 3, dz: 8, tag: 'wall' }, { dx: 2, dy: 3, dz: 8, tag: 'wall' }, { dx: 3, dy: 3, dz: 8, tag: 'wall' }, { dx: 4, dy: 3, dz: 8, tag: 'wall' }, { dx: 5, dy: 3, dz: 8, tag: 'wall' }, { dx: 6, dy: 3, dz: 8, tag: 'wall' }, { dx: 7, dy: 3, dz: 8, tag: 'wall' }, { dx: 8, dy: 3, dz: 8, tag: 'trim' },
+      // === LAYER 4 (dy=4): ROOF CORNICE TRIM & CORNER CAPS ===
+      { dx: 0, dy: 4, dz: 0, tag: 'trim' }, { dx: 1, dy: 4, dz: 0, tag: 'wall' }, { dx: 2, dy: 4, dz: 0, tag: 'wall' }, { dx: 3, dy: 4, dz: 0, tag: 'wall' }, { dx: 4, dy: 4, dz: 0, tag: 'wall' }, { dx: 5, dy: 4, dz: 0, tag: 'wall' }, { dx: 6, dy: 4, dz: 0, tag: 'wall' }, { dx: 7, dy: 4, dz: 0, tag: 'wall' }, { dx: 8, dy: 4, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 4, dz: 1, tag: 'wall' }, { dx: 0, dy: 4, dz: 2, tag: 'wall' }, { dx: 0, dy: 4, dz: 3, tag: 'wall' }, { dx: 0, dy: 4, dz: 4, tag: 'wall' }, { dx: 0, dy: 4, dz: 5, tag: 'wall' }, { dx: 0, dy: 4, dz: 6, tag: 'wall' }, { dx: 0, dy: 4, dz: 7, tag: 'wall' },
+      { dx: 8, dy: 4, dz: 1, tag: 'wall' }, { dx: 8, dy: 4, dz: 2, tag: 'wall' }, { dx: 8, dy: 4, dz: 3, tag: 'wall' }, { dx: 8, dy: 4, dz: 4, tag: 'wall' }, { dx: 8, dy: 4, dz: 5, tag: 'wall' }, { dx: 8, dy: 4, dz: 6, tag: 'wall' }, { dx: 8, dy: 4, dz: 7, tag: 'wall' },
+      { dx: 0, dy: 4, dz: 8, tag: 'trim' }, { dx: 1, dy: 4, dz: 8, tag: 'wall' }, { dx: 2, dy: 4, dz: 8, tag: 'wall' }, { dx: 3, dy: 4, dz: 8, tag: 'wall' }, { dx: 4, dy: 4, dz: 8, tag: 'wall' }, { dx: 5, dy: 4, dz: 8, tag: 'wall' }, { dx: 6, dy: 4, dz: 8, tag: 'wall' }, { dx: 7, dy: 4, dz: 8, tag: 'wall' }, { dx: 8, dy: 4, dz: 8, tag: 'trim' },
     ],
   },
 
