@@ -5,6 +5,7 @@
   "neverBreakExistingStructures": true,
   "minWildWoodBufferBlocks": 25,
   "allowedBuilds": [
+    "steve_base",
     "brictora_autofarm",
     "brictora_autofarm_tier2",
     "sugarcane_autofarm",
@@ -25,5 +26,7 @@
     }
   ],
   "approvedBuildZones": [],
-  "storageChests": []
+  "storageChests": [],
+  "supplyChests": [],
+  "steveBase": null
 }
