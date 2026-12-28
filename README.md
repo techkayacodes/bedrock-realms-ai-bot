@@ -15,20 +15,20 @@ flowchart LR
     B <-->|"Protected Zones & Wild-Wood Buffer"| S["WorldRules (src/rules.mjs)"]
     B <-->|"10 Modes, 10 Blueprints, 8 Quests, Quips"| AI["Autonomous Gamer Brain (src/brain.mjs)"]
     AI <-->|"Gemini 3.5 Flash-Lite or Ollama"| LLM["Gemini API / Local Ollama"]
-    MCP["Antigravity / Claude MCP Client"] -.->|"Option A: Local Stdio MCP - 30 tools"| B
+    MCP["Antigravity / Claude MCP Client"] -.->|"Option A: Local Stdio MCP - 33 tools"| B
     CLOUD["Oracle Cloud Always Free VM + Docker + Tailscale"] -.->|"Option B: 24/7 Cloud Daemon"| B
 ```
 
 ---
 
-## Features (v3.0.0)
+## Features (v3.2.0)
 
 ### 10 Autonomous Behavior Modes
 Switch modes right inside Minecraft chat (`!mode <name>`), in plain English (*"yo switch to guard mode"*), or via MCP (`minecraft_set_mode`):
 
 | Mode | In-Game Command | What the Bot Does |
 | :--- | :--- | :--- |
-| **`casual`** *(default)* | `!mode casual` | **Free-will AI mode** — decides on its own when to roam, follow, scout, collect loot, guard, pitch blueprints/quests, and drop gamer banter |
+| **`casual`** *(default)* | `!mode casual` | **Autonomous self-directed objective planner** — automatically sets its own survival objectives and switches between `guard` (hostiles nearby), `store_loot` (walks to a nearby chest and stashes excess collected items), `collect` (scoops up dropped loot), `build` (places blueprint blocks in Approved Build Zones), `scout`, `freeroam`, and `follow` |
 | **`follow`** | `!mode follow` | Continuously tracks and follows you with auto-jump up hills and stairs |
 | **`freeroam`** | `!mode freeroam` | Explores nearby terrain on its own (24-block safety leash so it never gets lost) |
 | **`collect`** | `!mode collect` | Loot goblin mode — scans 22 blocks for dropped items, sprints over to scoop them up, and tracks survival tool goals |
@@ -65,6 +65,9 @@ Inspired by [Brictora](https://brictora.build/build/autofarm) and classic surviv
 | :--- | :--- |
 | `!help` | Show quick command summary |
 | `!mode [name]` | Check or switch between all 10 modes |
+| `!objective [next\|collect\|build\|store\|scout]` | View or nudge Steve's current self-directed `casual` mode objective |
+| `!setchest [name] [x y z]` / `!chests` | Auto-detect (or manually save) a nearby storage chest for loot stashing |
+| `!store` / `!stash` | Immediately walk to the nearest chest and deposit excess collected items (keeps tools, map, food & build blocks) |
 | `!blueprint [name]` | List or select a blueprint |
 | `!buildhere <name>` | Anchor a blueprint at your feet (must be inside an Approved Build Zone) & start building |
 | `!quest [list\|start <id>\|random\|done]` | Manage co-op quests |
@@ -134,7 +137,7 @@ Add to `~/.gemini/config/mcp_config.json` (Antigravity) or `claude_desktop_confi
   }
 }
 ```
-Exposes **30 MCP tools** (`minecraft_connect`, `minecraft_set_mode`, `minecraft_quest_control`, `minecraft_emote`, `minecraft_equip_best`, `minecraft_place_block`, `minecraft_dig_block`, `minecraft_get_inventory`, `minecraft_add_protected_zone`, `minecraft_add_build_zone`, `minecraft_set_blueprint`, etc.).
+Exposes **33 MCP tools** (`minecraft_connect`, `minecraft_set_mode`, `minecraft_set_chest`, `minecraft_store_inventory`, `minecraft_eat`, `minecraft_quest_control`, `minecraft_emote`, `minecraft_equip_best`, `minecraft_place_block`, `minecraft_dig_block`, `minecraft_get_inventory`, `minecraft_add_protected_zone`, `minecraft_add_build_zone`, `minecraft_set_blueprint`, etc.).
 
 ---
 
@@ -188,6 +191,7 @@ ssh ubuntu@bedrock-bot-cloud "sudo docker logs -f --tail 40 bedrock-ai-bot"
 * **Real Block Placement:** Uses the 3-step `player_action (start_item_use_on)` → `inventory_transaction (item_use / click_block)` with auto-probed ground `block_runtime_id` from `update_block` → `player_action (stop_item_use_on)`.
 * **Auto-Eat & Cake Support:** Automatically eats hand-held food (`item_use click_air` → `completed_using_item` → `item_release`) AND scans/right-clicks placed cakes around the bot's feet (or places a hotbar cake in safe zones) to restore hunger & regenerate HP.
 * **Classic Mojangles Chat Font:** Strips non-ASCII emojis/curly punctuation so Bedrock always renders bot chat in the normal thick Minecraft font (no thin Unicode fallback or `[?]` boxes).
+* **Chest Stashing (`item_stack_request`):** Opens nearby registered/auto-detected chests (or safely places a hotbar chest inside an Approved Build Zone), transfers excess items using Bedrock `1.26.70` `item_stack_request` `place` actions (`legacy_type_id: 1`, odd negative `request_id`), and cleanly closes via `container_close`.
 * **Pure-JS Cloud Networking:** Uses `jsp-raknet` + `werift` WebRTC NetherNet so Docker builds cleanly with `--ignore-scripts` and zero C++ toolchain needed.
 
 ---
