@@ -1063,6 +1063,7 @@ export class SteveBrain {
       furnace: /:(furnace|blast_furnace|smoker)$/,
       chest: /:(chest|barrel)$/,
       bed: /bed$/,
+      door: /door$/,
       light: /:(torch|lantern|soul_lantern|glowstone|sea_lantern)$/,
       glass: /:(glass|glass_pane)$/,
     };
@@ -1182,10 +1183,18 @@ export class SteveBrain {
       await this.bot.ensureHotbarHasBuildingBlock();
     }
 
-    // 3. Travel back to Steve's base site if we're far away
-    const distToBase = Math.hypot(this.bot.position.x - (base.origin.x + 3), this.bot.position.z - (base.origin.z + 3));
-    if (distToBase > 10) {
-      await this.bot.travelTo({ x: base.origin.x + 3, z: base.origin.z + 3, stopRadius: 3.5, sprint: true, maxDurationMs: 20000 });
+    // 3. Travel back to Steve's base front entryway if far away OR if Steve fell into an under-floor dip!
+    const distToBase = Math.hypot(this.bot.position.x - (base.origin.x + 4), this.bot.position.z - (base.origin.z + 4));
+    const fellUnderBase = this.bot.position.y - 1.62 < base.origin.y - 1.8;
+    if (distToBase > 10 || fellUnderBase) {
+      await this.bot.travelTo({
+        x: base.origin.x + 4,
+        y: base.origin.y + 1,
+        z: base.origin.z + (bp.dimensions?.depth || 9) + 1,
+        stopRadius: 2.5,
+        sprint: true,
+        maxDurationMs: 20000,
+      });
       this.lastActiveActionAt = Date.now();
       return;
     }
@@ -2002,7 +2011,7 @@ export class SteveBrain {
         plan = await this.askAnthropic(provider, prompt, {
           model: usedModel,
           system: STRATEGIST_SYSTEM_PROMPT,
-          maxTokens: 500,
+          maxTokens: 800,
           usePromptCache: true,
         });
       } else if (provider.strategistMode === 'openai') {
@@ -2010,7 +2019,7 @@ export class SteveBrain {
         plan = await this.askOpenAI(provider, prompt, {
           model: usedModel,
           system: STRATEGIST_SYSTEM_PROMPT,
-          maxTokens: 500,
+          maxTokens: 800,
         });
       } else if (provider.strategistMode === 'gemini') {
         usedModel = provider.geminiModel;
@@ -2062,7 +2071,7 @@ export class SteveBrain {
         return await this.askAnthropic(provider, prompt, {
           model: provider.anthropicStrategistModel,
           system: this.persona,
-          maxTokens: 450,
+          maxTokens: 800,
           usePromptCache: true,
         });
       } catch (err) {
@@ -2074,7 +2083,7 @@ export class SteveBrain {
         return await this.askOpenAI(provider, prompt, {
           model: provider.openaiStrategistModel,
           system: this.persona,
-          maxTokens: 450,
+          maxTokens: 800,
         });
       } catch (err) {
         this.log(`OpenAI player-action call failed (${err?.message || err}), falling back to fast brain...`);
@@ -2173,9 +2182,39 @@ CRITICAL:
     const start = cleaned.indexOf('{');
     const end = cleaned.lastIndexOf('}');
     if (start >= 0 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1));
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        // fall through to salvage
+      }
     }
-    return { say: cleaned.slice(0, 130), action: 'none' };
+    // Bulletproof JSON salvage: NEVER leak raw `{ "say": ...` JSON into Minecraft chat even if truncated!
+    if (cleaned.includes('"say"') || cleaned.startsWith('{')) {
+      const pickStr = (key) => {
+        const m = cleaned.match(new RegExp(`"${key}"\\s*:\\s*"([^"]*)"`));
+        return m ? m[1] : undefined;
+      };
+      const pickBool = (key) => {
+        const m = cleaned.match(new RegExp(`"${key}"\\s*:\\s*(true|false)`));
+        return m ? m[1] === 'true' : undefined;
+      };
+      return {
+        say: pickStr('say') || '',
+        action: pickStr('action') || 'none',
+        targetPlayer: pickStr('targetPlayer'),
+        mode: pickStr('mode'),
+        blueprint: pickStr('blueprint'),
+        here: pickBool('here'),
+        scanNearby: pickBool('scanNearby'),
+        itemFilter: pickStr('itemFilter'),
+        objective: pickStr('objective'),
+        planTitle: pickStr('planTitle'),
+        reason: pickStr('reason'),
+        journalEntry: pickStr('journalEntry'),
+        lesson: pickStr('lesson'),
+      };
+    }
+    return { say: cleaned.slice(0, 120), action: 'none' };
   }
 
   async askGemini(provider, prompt, { system = null } = {}) {
