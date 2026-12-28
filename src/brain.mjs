@@ -540,7 +540,11 @@ export class SteveBrain {
   evaluateCasualObjective() {
     const now = Date.now();
     const nearby = this.bot.getNearby({ maxDistance: 24 });
-    const hostiles = nearby.entities.filter((e) => HOSTILE_REGEX.test(e.type) && e.distance <= 11);
+    // Only treat surface hostiles on roughly the same Y-level (<= 3.5 blocks vertically) as threats,
+    // so Steve never gets distracted by zombies/skeletons trapped in underground caves!
+    const hostiles = nearby.entities.filter(
+      (e) => HOSTILE_REGEX.test(e.type) && e.distance <= 11 && Math.abs((e.position?.y ?? 0) - this.bot.position.y) <= 3.5
+    );
     const drops = nearby.droppedItems;
     const inv = this.bot.getInventory();
     const stashable = this.bot.getStashableSlots({ keepBuildBlocks: true });
@@ -1105,7 +1109,9 @@ export class SteveBrain {
 
   async doGuardStep(owner) {
     const nearby = this.bot.getNearby({ maxDistance: 16 });
-    const hostiles = nearby.entities.filter((e) => HOSTILE_REGEX.test(e.type));
+    const hostiles = nearby.entities.filter(
+      (e) => HOSTILE_REGEX.test(e.type) && Math.abs((e.position?.y ?? 0) - this.bot.position.y) <= 4.0
+    );
     if (hostiles.length > 0) {
       const target = hostiles[0];
       const mobName = target.type.replace('minecraft:', '');
