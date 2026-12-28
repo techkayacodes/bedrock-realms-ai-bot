@@ -1,6 +1,6 @@
 {
   "name": "bedrock-realms-mcp",
-  "version": "1.0.0",
+  "version": "3.2.0",
   "type": "module",
   "description": "MCP server connecting Antigravity to Minecraft Bedrock Edition Realms via bedrock-protocol",
   "main": "src/index.mjs",
