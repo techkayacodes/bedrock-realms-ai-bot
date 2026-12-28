@@ -15,20 +15,21 @@ flowchart LR
     B <-->|"Protected Zones & Wild-Wood Buffer"| S["WorldRules (src/rules.mjs)"]
     B <-->|"10 Modes, 10 Blueprints, 8 Quests, Quips"| AI["Autonomous Gamer Brain (src/brain.mjs)"]
     AI <-->|"Gemini 3.5 Flash-Lite or Ollama"| LLM["Gemini API / Local Ollama"]
-    MCP["Antigravity / Claude MCP Client"] -.->|"Option A: Local Stdio MCP - 33 tools"| B
+    MCP["Antigravity / Claude MCP Client"] -.->|"Option A: Local Stdio MCP - 36 tools"| B
     CLOUD["Oracle Cloud Always Free VM + Docker + Tailscale"] -.->|"Option B: 24/7 Cloud Daemon"| B
 ```
 
 ---
 
-## Features (v3.2.0)
+## Features (v3.4.0)
 
-### 10 Autonomous Behavior Modes
+### 11 Autonomous Behavior Modes
 Switch modes right inside Minecraft chat (`!mode <name>`), in plain English (*"yo switch to guard mode"*), or via MCP (`minecraft_set_mode`):
 
 | Mode | In-Game Command | What the Bot Does |
 | :--- | :--- | :--- |
-| **`casual`** *(default)* | `!mode casual` | **Autonomous self-directed objective planner** — automatically sets its own survival objectives and switches between `guard` (hostiles nearby), `store_loot` (walks to a nearby chest and stashes excess collected items), `collect` (scoops up dropped loot), `build` (places blueprint blocks in Approved Build Zones), `scout`, `freeroam`, and `follow` |
+| **`casual`** *(default)* | `!mode casual` | **Autonomous self-directed objective planner** — automatically sets its own survival objectives and switches between `mybase` (builds its own 7×7 survival cabin & restocks mats from Homebase supply chests), `guard` (hostiles nearby), `store_loot` (stashes excess items in chests), `collect` (scoops up dropped loot), `build`, `scout`, `freeroam`, and `follow` |
+| **`mybase`** | `!mybase` | **Build Steve's Own Base** — picks a safe plot inside an Approved Build Zone, travels to Homebase Supply Chests (`!setsupply`) to withdraw cobble/wood/food/tools when low, and constructs a 7×7 survival cabin (`steve_base`) layer-by-layer (progress persisted across restarts!) |
 | **`follow`** | `!mode follow` | Continuously tracks and follows you with auto-jump up hills and stairs |
 | **`freeroam`** | `!mode freeroam` | Explores nearby terrain on its own (24-block safety leash so it never gets lost) |
 | **`collect`** | `!mode collect` | Loot goblin mode — scans 22 blocks for dropped items, sprints over to scoop them up, and tracks survival tool goals |
@@ -39,8 +40,9 @@ Switch modes right inside Minecraft chat (`!mode <name>`), in plain English (*"y
 | **`quest`** | `!mode quest` | Runs the active co-op adventure with you |
 | **`afk`** | `!mode afk` | Parks safely, crouches, and stays quiet until spoken to |
 
-### 10 Real Buildable Blueprints (`!blueprint` / `!buildhere <name>`)
+### 11 Real Buildable Blueprints (`!blueprint` / `!buildhere <name>` / `!mybase`)
 Inspired by [Brictora](https://brictora.build/build/autofarm) and classic survival builds — **every block placement is checked against your Protected Zones & Approved Build Zones**:
+* `steve_base` — Steve's Personal 7×7 Survival Cabin (corner timber pillars, front doorway, side/back windows, roof trim)
 * `brictora_autofarm` — 9×5 water-flush AutoFarm retaining walls & corner trim with open eastern flush outlet
 * `brictora_autofarm_tier2` — Elevated Tier-2 waterfall crop terrace
 * `sugarcane_autofarm` — Compact observer + piston auto sugar cane farm housing
@@ -64,8 +66,11 @@ Inspired by [Brictora](https://brictora.build/build/autofarm) and classic surviv
 | Command | Action |
 | :--- | :--- |
 | `!help` | Show quick command summary |
-| `!mode [name]` | Check or switch between all 10 modes |
-| `!objective [next\|collect\|build\|store\|scout]` | View or nudge Steve's current self-directed `casual` mode objective |
+| `!mode [name]` | Check or switch between all 11 modes |
+| `!mybase [here\|status\|reset]` | Build Steve's own 7×7 survival base (auto-restocks mats from Homebase supply chests when low!) |
+| `!setsupply [name] [x y z]` | Register a Homebase (or anywhere) Supply Chest Steve can safely open & take resources from without breaking blocks |
+| `!restock [item]` / `!take [item]` | Immediately travel to a supply chest and withdraw cobble/wood/food/tools (or a specific item!) |
+| `!objective [next\|mybase\|collect\|build\|store\|scout]` | View or nudge Steve's current self-directed `casual` mode objective |
 | `!setchest [name] [x y z]` / `!chests` | Auto-detect (or manually save) a nearby storage chest for loot stashing |
 | `!store` / `!stash` | Immediately walk to the nearest chest and deposit excess collected items (keeps tools, map, food & build blocks) |
 | `!blueprint [name]` | List or select a blueprint |
@@ -137,7 +142,7 @@ Add to `~/.gemini/config/mcp_config.json` (Antigravity) or `claude_desktop_confi
   }
 }
 ```
-Exposes **33 MCP tools** (`minecraft_connect`, `minecraft_set_mode`, `minecraft_set_chest`, `minecraft_store_inventory`, `minecraft_eat`, `minecraft_quest_control`, `minecraft_emote`, `minecraft_equip_best`, `minecraft_place_block`, `minecraft_dig_block`, `minecraft_get_inventory`, `minecraft_add_protected_zone`, `minecraft_add_build_zone`, `minecraft_set_blueprint`, etc.).
+Exposes **36 MCP tools** (`minecraft_connect`, `minecraft_set_mode`, `minecraft_build_own_base`, `minecraft_set_supply_chest`, `minecraft_restock_from_chest`, `minecraft_set_chest`, `minecraft_store_inventory`, `minecraft_eat`, `minecraft_quest_control`, `minecraft_emote`, `minecraft_equip_best`, `minecraft_place_block`, `minecraft_dig_block`, `minecraft_get_inventory`, `minecraft_add_protected_zone`, `minecraft_add_build_zone`, `minecraft_set_blueprint`, etc.).
 
 ---
 
