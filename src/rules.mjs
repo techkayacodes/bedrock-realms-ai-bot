@@ -12,6 +12,7 @@ export const DEFAULT_WORLD_RULES = {
   neverBreakExistingStructures: true,
   minWildWoodBufferBlocks: 25,
   allowedBuilds: [
+    'steve_base',
     'brictora_autofarm',
     'brictora_autofarm_tier2',
     'sugarcane_autofarm',
@@ -26,6 +27,8 @@ export const DEFAULT_WORLD_RULES = {
   protectedZones: [],
   approvedBuildZones: [],
   storageChests: [],
+  supplyChests: [],
+  steveBase: null,
 };
 
 function pointInBox(pos, box) {
@@ -59,6 +62,12 @@ export class WorldRules {
           storageChests: Array.isArray(parsed.storageChests)
             ? parsed.storageChests
             : [],
+          supplyChests: Array.isArray(parsed.supplyChests)
+            ? parsed.supplyChests
+            : [],
+          steveBase: parsed.steveBase && typeof parsed.steveBase === 'object'
+            ? parsed.steveBase
+            : null,
         };
       }
     } catch (err) {
@@ -202,6 +211,58 @@ export class WorldRules {
       }
     }
     return best;
+  }
+
+  /**
+   * Register a Supply Chest (e.g. inside Homebase!) that Steve is allowed to open and
+   * withdraw building materials, wood, tools, and food from (without breaking any blocks!).
+   */
+  addSupplyChest({ name = 'HomeSupplyChest', x, y, z, dimension = 'overworld' }) {
+    const chest = {
+      name: String(name || 'HomeSupplyChest'),
+      x: Math.floor(x),
+      y: Math.floor(y),
+      z: Math.floor(z),
+      dimension: String(dimension || 'overworld'),
+    };
+    if (!Array.isArray(this.data.supplyChests)) this.data.supplyChests = [];
+    this.data.supplyChests = this.data.supplyChests.filter(
+      (c) =>
+        c.name.toLowerCase() !== chest.name.toLowerCase() &&
+        !(c.x === chest.x && c.y === chest.y && c.z === chest.z)
+    );
+    this.data.supplyChests.push(chest);
+    this.save();
+    return chest;
+  }
+
+  getNearestSupplyChest(pos, maxDistance = 260, { includeStorageFallback = true } = {}) {
+    const supplies = Array.isArray(this.data.supplyChests) ? this.data.supplyChests : [];
+    const fallback = includeStorageFallback && !supplies.length && Array.isArray(this.data.storageChests)
+      ? this.data.storageChests
+      : [];
+    const list = supplies.length ? supplies : fallback;
+    if (!list.length || !pos) return null;
+    let best = null;
+    let bestDist = Infinity;
+    for (const c of list) {
+      const d = Math.hypot((pos.x ?? 0) - c.x, (pos.y ?? 0) - c.y, (pos.z ?? 0) - c.z);
+      if (d <= maxDistance && d < bestDist) {
+        bestDist = d;
+        best = { ...c, distance: Number(d.toFixed(1)) };
+      }
+    }
+    return best;
+  }
+
+  getSteveBase() {
+    return this.data.steveBase || null;
+  }
+
+  setSteveBase(baseObj) {
+    this.data.steveBase = baseObj ? { ...baseObj } : null;
+    this.save();
+    return this.data.steveBase;
   }
 
   /**
