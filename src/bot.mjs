@@ -41,6 +41,8 @@ const EMPTY_ITEM = {
 };
 
 const EDIBLE_FOOD_REGEX = /:(cooked_beef|beef|cooked_porkchop|porkchop|cooked_chicken|chicken|cooked_mutton|mutton|cooked_rabbit|rabbit|cooked_cod|cod|cooked_salmon|salmon|bread|apple|golden_apple|enchanted_golden_apple|golden_carrot|carrot|baked_potato|potato|pumpkin_pie|cookie|melon_slice|sweet_berries|glow_berries|beetroot|beetroot_soup|mushroom_stew|rabbit_stew|suspicious_stew|dried_kelp|honey_bottle|rotten_flesh|spider_eye|tropical_fish|chorus_fruit)$/;
+const BUILDING_BLOCK_REGEX = /:(cobblestone|stone_bricks|mossy_stone_bricks|cracked_stone_bricks|stone|andesite|diorite|granite|deepslate|cobbled_deepslate|polished_deepslate|deepslate_bricks|oak_planks|spruce_planks|birch_planks|jungle_planks|acacia_planks|dark_oak_planks|mangrove_planks|cherry_planks|planks|oak_log|spruce_log|birch_log|dark_oak_log|stripped_spruce_log|stripped_oak_log|log|log2|bricks|sandstone|dirt|grass_block|glass|oak_fence|spruce_fence|torch|lantern)$/;
+const SUPPLY_RESOURCE_REGEX = /:(cobblestone|stone_bricks|stone|cobbled_deepslate|oak_planks|spruce_planks|birch_planks|dark_oak_planks|planks|oak_log|spruce_log|birch_log|dark_oak_log|log|log2|dirt|glass|torch|lantern|chest|crafting_table|furnace|wooden_door|spruce_door|oak_door|bed|cooked_beef|cooked_porkchop|cooked_chicken|bread|apple|baked_potato|golden_carrot|iron_pickaxe|diamond_pickaxe|stone_pickaxe|iron_axe|diamond_axe|stone_axe|iron_sword|diamond_sword)$/;
 
 export function sanitizeMinecraftAscii(text) {
   return String(text || '')
@@ -2170,10 +2172,218 @@ export class BedrockRealmBot {
       await this.closeOpenContainer();
     }
 
-    return {
+    const res = {
       deposited: depositedItems.length,
       items: depositedItems,
       chest: { x: cx, y: cy, z: cz, name: chestPos.name || 'Chest' },
+    };
+    return res;
+  }
+
+  /**
+   * Multi-hop long-range walker (supports 100+ block journeys between BigTowerPlains & Homebase!).
+   * Automatically jumps steps and micro-sidesteps if stuck on a fence or tree.
+   */
+  async travelTo({ x, z, stopRadius = 2.6, sprint = true, maxDurationMs = 32000 }) {
+    this.ensureSpawned();
+    this.followPlayer({ stop: true });
+    const deadline = Date.now() + Math.max(4000, Math.min(60000, maxDurationMs));
+    let stuckHops = 0;
+
+    while (Date.now() < deadline) {
+      const dist = Math.hypot(x - this.position.x, z - this.position.z);
+      if (dist <= stopRadius) {
+        return { arrived: true, distanceRemaining: Number(dist.toFixed(1)), position: { ...this.position } };
+      }
+      const startPos = { x: this.position.x, z: this.position.z };
+      const hopMs = Math.min(6000, Math.max(1500, deadline - Date.now()));
+      const res = await this.walkTo({ x, z, stopRadius, sprint: sprint && dist > 6, maxDurationMs: hopMs });
+      if (res.arrived) return { arrived: true, distanceRemaining: res.distanceRemaining, position: { ...this.position } };
+
+      const moved = Math.hypot(this.position.x - startPos.x, this.position.z - startPos.z);
+      if (moved < 1.0) {
+        stuckHops++;
+        // Try a quick jump + sidestep around obstacle
+        await this.move({ direction: stuckHops % 2 === 0 ? 'left' : 'right', durationMs: 650, jump: true });
+        if (stuckHops >= 4) break;
+      } else {
+        stuckHops = 0;
+      }
+    }
+    const remaining = Math.hypot(x - this.position.x, z - this.position.z);
+    return { arrived: remaining <= stopRadius, distanceRemaining: Number(remaining.toFixed(1)), position: { ...this.position } };
+  }
+
+  /**
+   * Count total placeable building blocks across hotbar + backpack.
+   */
+  countBuildingBlocks() {
+    const inv = this.getInventory();
+    const all = [...inv.hotbar, ...inv.backpack];
+    let hotbarBlocks = 0;
+    let totalBlocks = 0;
+    for (const item of all) {
+      const isBlock =
+        BUILDING_BLOCK_REGEX.test(item.name) ||
+        (item.blockRuntimeId > 0 && !/:(chest|crafting_table|furnace|cake|bed|sapling)$/.test(item.name));
+      if (isBlock) {
+        totalBlocks += item.count;
+        if (item.slot < 9) hotbarBlocks += item.count;
+      }
+    }
+    return { hotbarBlocks, totalBlocks };
+  }
+
+  /**
+   * If Steve has building blocks in his backpack (9..35) but none in his hotbar (0..8),
+   * move a stack into an empty hotbar slot via item_stack_request so he can keep building!
+   */
+  async ensureHotbarHasBuildingBlock() {
+    const inv = this.getInventory();
+    const hotbarHas = inv.hotbar.some((i) => BUILDING_BLOCK_REGEX.test(i.name) || i.blockRuntimeId > 0);
+    if (hotbarHas) return { moved: false, reason: 'Hotbar already has building blocks.' };
+
+    const bpBlock = inv.backpack.find((i) => BUILDING_BLOCK_REGEX.test(i.name) || i.blockRuntimeId > 0);
+    if (!bpBlock) return { moved: false, reason: 'No building blocks in backpack.' };
+
+    let emptyHotbarSlot = -1;
+    for (let s = 0; s < 9; s++) {
+      if (!this.inventorySlots[s] || !this.inventorySlots[s].network_id) {
+        emptyHotbarSlot = s;
+        break;
+      }
+    }
+    if (emptyHotbarSlot < 0) return { moved: false, reason: 'Hotbar has no empty slot.' };
+
+    const rawSrc = this.inventorySlots[bpBlock.slot];
+    if (!rawSrc) return { moved: false, reason: 'Source slot empty.' };
+
+    let resp = await this.sendStackPlaceAction({
+      srcContainerId: 'hotbar_and_inventory',
+      srcSlot: bpBlock.slot,
+      srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
+      dstContainerId: 'hotbar_and_inventory',
+      dstSlot: emptyHotbarSlot,
+      dstStackId: 0,
+      count: rawSrc.count,
+    });
+    if (!resp || resp.status !== 'ok') {
+      resp = await this.sendStackPlaceAction({
+        srcContainerId: 'inventory',
+        srcSlot: bpBlock.slot,
+        srcStackId: rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0,
+        dstContainerId: 'hotbar',
+        dstSlot: emptyHotbarSlot,
+        dstStackId: 0,
+        count: rawSrc.count,
+      });
+    }
+    if (resp && resp.status === 'ok') {
+      this.inventorySlots[emptyHotbarSlot] = { ...rawSrc };
+      this.inventorySlots[bpBlock.slot] = null;
+      return { moved: true, item: bpBlock.name, slot: emptyHotbarSlot };
+    }
+    return { moved: false, reason: 'Server rejected hotbar transfer.' };
+  }
+
+  /**
+   * Walk to a supply chest (including chests inside Homebase — NEVER breaks or places blocks!),
+   * open it, and withdraw building blocks / wood / tools / food into Steve's inventory!
+   */
+  async withdrawResourcesFromChest(chestPos, { resourceRegex = SUPPLY_RESOURCE_REGEX, maxStacks = 6 } = {}) {
+    this.ensureSpawned();
+    const cx = Math.floor(chestPos.x);
+    const cy = Math.floor(chestPos.y);
+    const cz = Math.floor(chestPos.z);
+
+    const dist = Math.hypot(this.position.x - (cx + 0.5), this.position.z - (cz + 0.5));
+    if (dist > 3.5) {
+      const travel = await this.travelTo({ x: cx + 0.5, z: cz + 0.5, stopRadius: 2.5, sprint: true, maxDurationMs: 36000 });
+      if (!travel.arrived && travel.distanceRemaining > 4.5) {
+        return {
+          taken: 0,
+          items: [],
+          reason: `Could not reach chest "${chestPos.name || 'Chest'}" at (${cx},${cy},${cz}) (${travel.distanceRemaining}m left).`,
+        };
+      }
+    }
+
+    const opened = await this.openContainerAt(cx, cy, cz, 2000);
+    if (!opened) {
+      return {
+        taken: 0,
+        items: [],
+        reason: `Could not open supply chest at (${cx}, ${cy}, ${cz}) — verify chest coords!`,
+      };
+    }
+
+    const takenItems = [];
+    try {
+      const chestSlots = Array.isArray(opened.slots) ? opened.slots : [];
+      const srcContainerId = opened.container_id || 'container';
+
+      // Prioritize building blocks first, then wood/stations/food/tools
+      const matchingSlots = [];
+      for (let i = 0; i < chestSlots.length; i++) {
+        const raw = chestSlots[i];
+        if (!raw || !raw.network_id || !raw.count) continue;
+        const name = this.resolveItemName(raw.network_id);
+        if (!resourceRegex.test(name)) continue;
+        const priority = BUILDING_BLOCK_REGEX.test(name) ? 0 : 1;
+        matchingSlots.push({ slot: i, raw, name, priority });
+      }
+      matchingSlots.sort((a, b) => a.priority - b.priority);
+
+      for (const entry of matchingSlots) {
+        if (takenItems.length >= maxStacks) break;
+
+        // Pick an empty slot in Steve's inventory (prefer hotbar 0..8 first so blocks are ready to place!)
+        let dstSlot = -1;
+        for (let s = 0; s < 36; s++) {
+          if (!this.inventorySlots[s] || !this.inventorySlots[s].network_id) {
+            dstSlot = s;
+            break;
+          }
+        }
+        if (dstSlot < 0) break; // Steve's inventory is full!
+
+        const srcStackId = entry.raw.has_stack_id ? Number(entry.raw.stack_id) : 0;
+        let resp = await this.sendStackPlaceAction({
+          srcContainerId,
+          srcSlot: entry.slot,
+          srcStackId,
+          dstContainerId: 'hotbar_and_inventory',
+          dstSlot,
+          dstStackId: 0,
+          count: entry.raw.count,
+        });
+        if (!resp || resp.status !== 'ok') {
+          const fallbackDst = dstSlot < 9 ? 'hotbar' : 'inventory';
+          resp = await this.sendStackPlaceAction({
+            srcContainerId,
+            srcSlot: entry.slot,
+            srcStackId,
+            dstContainerId: fallbackDst,
+            dstSlot,
+            dstStackId: 0,
+            count: entry.raw.count,
+          });
+        }
+        if (resp && resp.status === 'ok') {
+          takenItems.push({ name: entry.name.replace('minecraft:', ''), count: entry.raw.count });
+          this.inventorySlots[dstSlot] = { ...entry.raw };
+          chestSlots[entry.slot] = null;
+          await new Promise((r) => setTimeout(r, 90));
+        }
+      }
+    } finally {
+      await this.closeOpenContainer();
+    }
+
+    return {
+      taken: takenItems.length,
+      items: takenItems,
+      chest: { x: cx, y: cy, z: cz, name: chestPos.name || 'SupplyChest' },
     };
   }
 
