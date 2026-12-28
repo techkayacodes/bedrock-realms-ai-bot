@@ -120,6 +120,9 @@ export class SteveBrain {
     this.lastScoutCalloutAt = 0;
     this.lastStoreAttemptAt = 0;
     this.lastRestockAttemptAt = 0;
+    this.lastHarvestAt = 0;
+    this.lastActiveActionAt = Date.now();
+    this.lastObservedPos = null;
     this.lastChestHintAt = 0;
     this.lastSupplyHintAt = 0;
     this.lastObjectiveSwitchAt = 0;
@@ -330,7 +333,7 @@ export class SteveBrain {
     }, this.ambientIntervalMs);
     this.behaviorTimer = setInterval(() => {
       this.onBehaviorTick().catch((err) => this.log(`Behavior tick error: ${err?.message || err}`));
-    }, 4500);
+    }, 2200);
     this.log(`Brain started (provider: ${this.getProviderConfig().mode}, mode: ${this.mode})`);
     return this.getStatus();
   }
@@ -405,10 +408,14 @@ export class SteveBrain {
 
       const owner = this.rules.data.ownerGamertag || 'Player1';
 
+      const posBefore = { ...this.bot.position };
+
       if (effectiveMode === 'store_loot') {
         await this.doStoreLootStep({ announce: true });
       } else if (effectiveMode === 'restock') {
         await this.doRestockStep({ announce: true });
+      } else if (effectiveMode === 'harvest') {
+        await this.doHarvestStep(owner);
       } else if (effectiveMode === 'mybase') {
         await this.doOwnBaseStep(owner);
       } else if (effectiveMode === 'follow') {
@@ -431,13 +438,36 @@ export class SteveBrain {
         const chief = this.bot.findPlayer(owner);
         if (chief?.position) this.bot.lookAt({ player: owner });
       }
+
+      // Anti-idle watchdog: in casual mode, NEVER let Steve stand frozen like a statue!
+      const movedDist = Math.hypot(this.bot.position.x - posBefore.x, this.bot.position.z - posBefore.z);
+      if (movedDist > 0.45) {
+        this.lastActiveActionAt = Date.now();
+      } else if (this.mode === 'casual' && Date.now() - this.lastActiveActionAt > 14000) {
+        this.lastActiveActionAt = Date.now();
+        this.log(`Anti-idle watchdog triggered (was on ${this.currentObjective?.mode || 'none'}) -> forcing active task!`);
+        const wildSafe = this.rules.isSafeForWildWoodHarvest(this.bot.position).safe;
+        const { totalBlocks } = this.bot.countBuildingBlocks();
+        if (totalBlocks < 8 && wildSafe) {
+          this.setCasualObjective('harvest', {
+            title: 'Dig & gather wild building blocks',
+            reason: 'Anti-idle: low on blocks, actively harvesting in the wild!',
+            durationMs: 40000,
+            announce: false,
+          });
+          await this.doHarvestStep(owner);
+        } else {
+          this.currentObjective = null;
+          await this.doFreeRoamStep(owner, 22);
+        }
+      }
     } finally {
       this.behaviorBusy = false;
     }
   }
 
   setCasualObjective(mode, { title, reason, durationMs = 75000, announce = true } = {}) {
-    const valid = ['mybase', 'collect', 'build', 'store_loot', 'restock', 'guard', 'scout', 'freeroam', 'follow', 'party'];
+    const valid = ['mybase', 'harvest', 'collect', 'build', 'store_loot', 'restock', 'guard', 'scout', 'freeroam', 'follow', 'party'];
     const resolved = valid.includes(mode) ? mode : 'freeroam';
     const prevMode = this.currentObjective?.mode;
     this.casualActivity = resolved;
@@ -463,6 +493,7 @@ export class SteveBrain {
         const bp = BLUEPRINTS[this.activeBlueprintId];
         const callouts = {
           mybase: `new objective: working on my OWN survival base! grabbing mats & building my cabin!`,
+          harvest: `new objective: heading out to dig & gather raw building blocks on my own!`,
           restock: `new objective: swinging by a supply chest to grab cobble & wood for my builds!`,
           collect: `new objective: switching to collect mode to grab loot nearby!`,
           build: `new objective: switching to build mode - working on ${bp?.id || 'blueprint'} in the plains!`,
@@ -556,33 +587,42 @@ export class SteveBrain {
     const canBuild = hasBuildZone && totalBlocks > 0 && this.buildCursor < bp.blocks.length;
 
     const candidates = [];
-    if (hasBuildZone && ownBaseUnfinished && (totalBlocks > 0 || supplyChest)) {
+    const wildSafe = this.rules.isSafeForWildWoodHarvest(this.bot.position).safe;
+    if (hasBuildZone && ownBaseUnfinished && (totalBlocks > 0 || supplyChest || wildSafe)) {
       candidates.push({
         mode: 'mybase',
         weight: 4,
         title: `Build Steve's own survival base (${ownBase?.cursor || 0}/${BLUEPRINTS.steve_base.blocks.length})`,
-        durationMs: 95000,
+        durationMs: 75000,
       });
     }
-    if (totalBlocks < 16 && supplyChest && now - this.lastRestockAttemptAt > 120000) {
+    if (totalBlocks < 16 && supplyChest && now - this.lastRestockAttemptAt > 90000) {
       candidates.push({
         mode: 'restock',
         weight: 3,
         title: `Restock building mats from ${supplyChest.name}`,
-        durationMs: 65000,
+        durationMs: 50000,
+      });
+    }
+    if (totalBlocks < 16 && wildSafe) {
+      candidates.push({
+        mode: 'harvest',
+        weight: 3,
+        title: 'Gather wild blocks/resources far from base',
+        durationMs: 45000,
       });
     }
     if (canBuild) {
-      candidates.push({ mode: 'build', weight: 2, title: `Build ${bp.id} (${this.buildCursor}/${bp.blocks.length})`, durationMs: 85000 });
+      candidates.push({ mode: 'build', weight: 2, title: `Build ${bp.id} (${this.buildCursor}/${bp.blocks.length})`, durationMs: 75000 });
     }
     if (stashable.length >= 2 && (nearestChest || canPlaceOwnChest) && now - this.lastStoreAttemptAt > 120000) {
-      candidates.push({ mode: 'store_loot', weight: 2, title: `Organize loot into ${nearestChest?.name || 'chest'}`, durationMs: 45000 });
+      candidates.push({ mode: 'store_loot', weight: 2, title: `Organize loot into ${nearestChest?.name || 'chest'}`, durationMs: 40000 });
     }
     candidates.push(
-      { mode: 'collect', weight: 2, title: 'Forage and sweep for dropped loot', durationMs: 65000 },
-      { mode: 'scout', weight: 2, title: 'Scout nearby terrain and mobs', durationMs: 65000 },
-      { mode: 'freeroam', weight: 1, title: 'Roam and explore around squad', durationMs: 60000 },
-      { mode: 'follow', weight: 1, title: 'Hang out and follow squad leader', durationMs: 55000 }
+      { mode: 'collect', weight: 2, title: 'Forage and sweep for dropped loot', durationMs: 50000 },
+      { mode: 'scout', weight: 2, title: 'Scout nearby terrain and mobs', durationMs: 50000 },
+      { mode: 'freeroam', weight: 1, title: 'Roam and explore around squad', durationMs: 45000 },
+      { mode: 'follow', weight: 1, title: 'Hang out and follow squad leader', durationMs: 45000 }
     );
 
     // Avoid picking the exact same objective twice in a row when alternatives exist
@@ -721,6 +761,11 @@ export class SteveBrain {
       this.say(`heading over to ${chest.name} (${chest.x},${chest.y},${chest.z}) to grab mats for my base!`, { allowDuplicate: true });
     }
 
+    // If inventory is completely full (36/36), stash excess junk first so we have room to take building blocks!
+    if (this.bot.getInventory().totalNonEmptySlots >= 35) {
+      await this.doStoreLootStep({ announce: false, keepBuildBlocks: true });
+    }
+
     const opts = { maxStacks };
     if (itemFilter) {
       const escaped = String(itemFilter).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -827,18 +872,30 @@ export class SteveBrain {
       if (supplyChest && Date.now() - this.lastRestockAttemptAt > 45000) {
         const restock = await this.doRestockStep({ announce: true, maxStacks: 6 });
         if (restock.taken > 0) {
-          // Walk back toward Steve's base right after restocking!
+          this.lastActiveActionAt = Date.now();
           await this.bot.travelTo({ x: base.origin.x + 3, z: base.origin.z + 3, stopRadius: 3.5, sprint: true, maxDurationMs: 30000 });
           ({ hotbarBlocks, totalBlocks } = this.bot.countBuildingBlocks());
         }
-      } else if (!supplyChest && Date.now() - this.lastSupplyHintAt > 120000) {
-        this.lastSupplyHintAt = Date.now();
-        this.say(`need cobble/wood to build my own base (${base.cursor}/${bp.blocks.length})! stand by a Homebase chest and type !setsupply HomeChest so i can grab mats!`);
       }
-      if (totalBlocks < 1) return;
+      // Still out of blocks? NEVER sit idle — actively dig/harvest wild blocks safely far from Homebase!
+      if (totalBlocks < 1) {
+        if (!supplyChest && Date.now() - this.lastSupplyHintAt > 120000) {
+          this.lastSupplyHintAt = Date.now();
+          this.say(`low on blocks for my base (${base.cursor}/${bp.blocks.length}) - gonna dig some wild mats myself! (or drop !setsupply by a Homebase chest!)`);
+        }
+        const wildSafe = this.rules.isSafeForWildWoodHarvest(this.bot.position).safe;
+        if (wildSafe) {
+          await this.doHarvestStep(owner);
+        } else {
+          // If inside Homebase buffer with no blocks, rotate out of mybase instead of freezing!
+          if (this.mode === 'casual') this.currentObjective = null;
+          await this.doFreeRoamStep(owner, 22);
+        }
+        return;
+      }
     }
 
-    // 2. If blocks are in backpack, pull a stack into hotbar automatically!
+    // 2. If blocks are in backpack, pull/swap a stack into hotbar automatically!
     if (hotbarBlocks === 0 && totalBlocks > 0) {
       await this.bot.ensureHotbarHasBuildingBlock();
     }
@@ -846,53 +903,144 @@ export class SteveBrain {
     // 3. Travel back to Steve's base site if we're far away
     const distToBase = Math.hypot(this.bot.position.x - (base.origin.x + 3), this.bot.position.z - (base.origin.z + 3));
     if (distToBase > 10) {
-      await this.bot.travelTo({ x: base.origin.x + 3, z: base.origin.z + 3, stopRadius: 3.5, sprint: true, maxDurationMs: 28000 });
+      await this.bot.travelTo({ x: base.origin.x + 3, z: base.origin.z + 3, stopRadius: 3.5, sprint: true, maxDurationMs: 20000 });
+      this.lastActiveActionAt = Date.now();
       return;
     }
 
-    // 4. Pick best hotbar block for current step and place it!
-    const inv = this.bot.getInventory();
-    const step = bp.blocks[base.cursor];
-    const preferredRegex =
-      step?.tag === 'trim'
-        ? /spruce_log|oak_log|dark_oak_log|birch_log|log|spruce_planks|planks/
-        : step?.tag === 'wood'
-          ? /spruce_planks|oak_planks|birch_planks|planks|spruce_log|oak_log|log/
-          : /cobblestone|stone_bricks|stone|cobbled_deepslate|spruce_planks|planks|dirt/;
-    const blockSlot =
-      inv.hotbar.find((i) => preferredRegex.test(i.name)) ||
-      inv.hotbar.find(
-        (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood/.test(i.name)
-      );
-    if (!blockSlot) return;
+    // 4. Place a snappy burst of up to 3 consecutive blocks per tick so Steve builds actively!
+    let placedInBurst = 0;
+    let curBase = this.rules.getSteveBase() || base;
+    for (let burst = 0; burst < 3 && curBase.cursor < bp.blocks.length; burst++) {
+      const inv = this.bot.getInventory();
+      const step = bp.blocks[curBase.cursor];
+      const preferredRegex =
+        step?.tag === 'trim'
+          ? /spruce_log|oak_log|dark_oak_log|birch_log|log|spruce_planks|planks/
+          : step?.tag === 'wood'
+            ? /spruce_planks|oak_planks|birch_planks|planks|spruce_log|oak_log|log/
+            : /cobblestone|stone_bricks|stone|cobbled_deepslate|spruce_planks|planks|dirt/;
+      let blockSlot =
+        inv.hotbar.find((i) => preferredRegex.test(i.name)) ||
+        inv.hotbar.find(
+          (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood/.test(i.name)
+        );
+      if (!blockSlot) {
+        const moved = await this.bot.ensureHotbarHasBuildingBlock();
+        if (moved.moved) {
+          const inv2 = this.bot.getInventory();
+          blockSlot = inv2.hotbar.find((i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood/.test(i.name));
+        }
+      }
+      if (!blockSlot) break;
 
-    const refBlockPos = { x: base.origin.x + step.dx, y: base.origin.y - 1 + step.dy, z: base.origin.z + step.dz };
-    const dist = Math.hypot(this.bot.position.x - (refBlockPos.x + 0.5), this.bot.position.z - (refBlockPos.z + 0.5));
-    if (dist > 3.8 || dist < 1.1) {
-      const standX = refBlockPos.x + (step.dx < 3 ? -1.8 : 1.8);
-      const standZ = refBlockPos.z + (step.dz < 3 ? -1.8 : 1.8);
-      await this.bot.walkTo({ x: standX, z: standZ, stopRadius: 1.5, maxDurationMs: 3200 });
+      const refBlockPos = { x: curBase.origin.x + step.dx, y: curBase.origin.y - 1 + step.dy, z: curBase.origin.z + step.dz };
+      const dist = Math.hypot(this.bot.position.x - (refBlockPos.x + 0.5), this.bot.position.z - (refBlockPos.z + 0.5));
+      if (dist > 3.8 || dist < 1.1) {
+        const standX = refBlockPos.x + (step.dx < 3 ? -1.8 : 1.8);
+        const standZ = refBlockPos.z + (step.dz < 3 ? -1.8 : 1.8);
+        await this.bot.walkTo({ x: standX, z: standZ, stopRadius: 1.5, maxDurationMs: 2800 });
+      }
+
+      try {
+        const res = await this.bot.placeBlock({
+          x: refBlockPos.x,
+          y: refBlockPos.y,
+          z: refBlockPos.z,
+          face: 'up',
+          slot: blockSlot.slot,
+        });
+        const nextCursor = curBase.cursor + 1;
+        curBase = this.rules.setSteveBase({ ...curBase, cursor: nextCursor, completed: nextCursor >= bp.blocks.length });
+        placedInBurst++;
+        this.lastActiveActionAt = Date.now();
+        this.log(`SteveBase [${nextCursor}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`);
+        if (nextCursor === 1) {
+          this.say(`laying the first blocks of my own survival base at (${curBase.origin.x},${curBase.origin.y},${curBase.origin.z})!!`, { allowDuplicate: true });
+        } else if (nextCursor % 20 === 0 && nextCursor < bp.blocks.length) {
+          this.say(`my base is coming along!! ${nextCursor}/${bp.blocks.length} blocks placed so far!`, { allowDuplicate: true });
+        }
+      } catch (err) {
+        this.log(`SteveBase step skipped: ${err?.message || err}`);
+        curBase = this.rules.setSteveBase({ ...curBase, cursor: curBase.cursor + 1 });
+      }
+    }
+    if (placedInBurst === 0 && this.mode === 'casual') {
+      // Never stall on mybase if no blocks could be placed
+      this.currentObjective = null;
+    }
+  }
+
+  /**
+   * Actively gather raw wild surface blocks (dirt/grass/wood/stone) safely far outside Protected Zones (+25b buffer)
+   * and walk over to collect the drops so Steve can fund his own builds even with empty chests!
+   */
+  async doHarvestStep(owner) {
+    this.lastHarvestAt = Date.now();
+    this.lastActiveActionAt = Date.now();
+
+    // First scoop any dropped items lying around!
+    const nearby = this.bot.getNearby({ maxDistance: 20 });
+    if (nearby.droppedItems.length > 0) {
+      await this.doCollectStep(owner);
+      return;
+    }
+
+    // Pick a wild spot a few blocks away from Steve's own base footprint & strictly outside Protected Zones (+25b)
+    const wildCheck = this.rules.isSafeForWildWoodHarvest(this.bot.position);
+    if (!wildCheck.safe) {
+      const zones = this.rules.data.approvedBuildZones;
+      if (zones.length) {
+        await this.bot.travelTo({
+          x: zones[0].max.x - 4,
+          z: zones[0].min.z + 4,
+          stopRadius: 2.5,
+          sprint: true,
+          maxDurationMs: 12000,
+        });
+      } else {
+        await this.doFreeRoamStep(owner, 24);
+      }
+      return;
+    }
+
+    // Avoid digging inside Steve's own base footprint
+    const base = this.rules.getSteveBase();
+    const angle = Math.random() * Math.PI * 2;
+    let tx = Math.floor(this.bot.position.x + Math.cos(angle) * 2.2);
+    let tz = Math.floor(this.bot.position.z + Math.sin(angle) * 2.2);
+    const ty = Math.floor(this.bot.position.y - 1.62) - 1; // surface ground block 2 blocks ahead (never under feet!)
+
+    if (
+      base?.origin &&
+      tx >= base.origin.x - 1 && tx <= base.origin.x + 8 &&
+      tz >= base.origin.z - 1 && tz <= base.origin.z + 8
+    ) {
+      tx = base.origin.x + 10;
+      tz = base.origin.z + 2;
+      await this.bot.walkTo({ x: tx - 2, z: tz, stopRadius: 1.5, maxDurationMs: 3000 });
+    }
+
+    // Equip best shovel -> pickaxe -> axe
+    const eq = this.bot.equipBest('shovel');
+    if (!eq.equipped) {
+      const eq2 = this.bot.equipBest('pickaxe');
+      if (!eq2.equipped) this.bot.equipBest('axe');
     }
 
     try {
-      const res = await this.bot.placeBlock({
-        x: refBlockPos.x,
-        y: refBlockPos.y,
-        z: refBlockPos.z,
-        face: 'up',
-        slot: blockSlot.slot,
-      });
-      const nextCursor = base.cursor + 1;
-      this.rules.setSteveBase({ ...base, cursor: nextCursor, completed: nextCursor >= bp.blocks.length });
-      this.log(`SteveBase [${nextCursor}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`);
-      if (nextCursor === 1) {
-        this.say(`laying the first blocks of my own survival base at (${base.origin.x},${base.origin.y},${base.origin.z})!!`, { allowDuplicate: true });
-      } else if (nextCursor % 20 === 0 && nextCursor < bp.blocks.length) {
-        this.say(`my base is coming along!! ${nextCursor}/${bp.blocks.length} blocks placed so far!`, { allowDuplicate: true });
+      await this.bot.digBlock({ x: tx, y: ty, z: tz, face: 'up', durationMs: 950 });
+      await this.bot.walkTo({ x: tx + 0.5, z: tz + 0.5, stopRadius: 0.7, maxDurationMs: 2200 });
+      await new Promise((r) => setTimeout(r, 250));
+      // Also pick up any dropped item entities that just popped out
+      const after = this.bot.getNearby({ maxDistance: 6 });
+      if (after.droppedItems.length > 0) {
+        const drop = after.droppedItems[0];
+        await this.bot.walkTo({ x: drop.position.x, z: drop.position.z, stopRadius: 0.6, maxDurationMs: 2000 });
       }
     } catch (err) {
-      this.log(`SteveBase step skipped: ${err?.message || err}`);
-      this.rules.setSteveBase({ ...base, cursor: base.cursor + 1 });
+      this.log(`Harvest dig skipped: ${err?.message || err}`);
+      await this.doFreeRoamStep(owner, 22);
     }
   }
 
@@ -1057,16 +1205,36 @@ export class SteveBrain {
         : step?.tag === 'wood'
           ? /spruce_planks|oak_planks|planks|spruce_log|oak_log|log/
           : /stone_bricks|cobblestone|stone|spruce_planks|planks|dirt/;
-    const blockSlot =
+    let blockSlot =
       inv.hotbar.find((i) => preferredRegex.test(i.name)) ||
       inv.hotbar.find(
         (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood|fence|torch|lantern|glass|wool/.test(i.name)
       );
     if (!blockSlot) {
+      const moved = await this.bot.ensureHotbarHasBuildingBlock();
+      if (moved.moved) {
+        const inv2 = this.bot.getInventory();
+        blockSlot = inv2.hotbar.find(
+          (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood|fence|torch|lantern|glass|wool/.test(i.name)
+        );
+      }
+    }
+    if (!blockSlot) {
+      // Never stand idle when out of build blocks — restock from chest or harvest wild blocks safely far from base!
+      const supplyChest = this.rules.getNearestSupplyChest(this.bot.position, 280, { includeStorageFallback: true });
+      if (supplyChest && Date.now() - this.lastRestockAttemptAt > 45000) {
+        await this.doRestockStep({ announce: true, maxStacks: 6 });
+        return;
+      }
+      if (this.rules.isSafeForWildWoodHarvest(this.bot.position).safe) {
+        await this.doHarvestStep(owner);
+        return;
+      }
       if (Date.now() - this.lastBuildHintAt > 60000) {
         this.lastBuildHintAt = Date.now();
         this.say(`out of blocks for "${bp.id}" (${this.buildCursor}/${bp.blocks.length})! toss me cobble/stone bricks/spruce!`);
       }
+      if (this.mode === 'casual') this.currentObjective = null;
       return;
     }
 
@@ -1210,7 +1378,7 @@ export class SteveBrain {
           this.say(res.reason || 'nothing extra to stash right now!', { allowDuplicate: true });
         }
       } else if (cmd === 'objective' || cmd === 'obj') {
-        if (arg1 && ['mybase', 'restock', 'collect', 'build', 'store_loot', 'store', 'guard', 'scout', 'freeroam', 'follow', 'party'].includes(arg1.toLowerCase())) {
+        if (arg1 && ['mybase', 'harvest', 'restock', 'collect', 'build', 'store_loot', 'store', 'guard', 'scout', 'freeroam', 'follow', 'party'].includes(arg1.toLowerCase())) {
           const objMode = arg1.toLowerCase() === 'store' ? 'store_loot' : arg1.toLowerCase();
           this.mode = 'casual';
           this.setCasualObjective(objMode, { title: `Manual objective: ${objMode}`, durationMs: 80000, announce: true });
