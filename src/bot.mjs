@@ -1627,8 +1627,7 @@ export class BedrockRealmBot {
           },
         },
       });
-      this.swingArm('main_hand');
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 90));
       this.client.queue('player_action', {
         runtime_entity_id: this.runtimeEntityId,
         action: 'stop_item_use_on',
@@ -1636,18 +1635,24 @@ export class BedrockRealmBot {
         result_position: { x: 0, y: 0, z: 0 },
         face: 0,
       });
-      await new Promise((r) => setTimeout(r, 110));
+      await new Promise((r) => setTimeout(r, 80));
     };
 
     let rid = this.knownBlockRuntimeIds.get(bpKey) ?? 0;
     await clickOnce(rid);
-    if ((this.hunger ?? 0) > hungerBefore) return true;
+    if ((this.hunger ?? 0) > hungerBefore) {
+      this.swingArm('main_hand');
+      return true;
+    }
 
     // Retry once if probe discovered a new block_runtime_id at bp
     const discovered = this.knownBlockRuntimeIds.get(bpKey);
     if (discovered != null && discovered !== rid) {
       await clickOnce(discovered);
-      if ((this.hunger ?? 0) > hungerBefore) return true;
+      if ((this.hunger ?? 0) > hungerBefore) {
+        this.swingArm('main_hand');
+        return true;
+      }
     }
     return false;
   }
@@ -1667,11 +1672,11 @@ export class BedrockRealmBot {
     const fy = Math.floor(this.position.y - 1.62);
     const fz = Math.floor(this.position.z);
 
-    // Search closest blocks first: directly under/at feet, then radius 1..2
+    // Search tight immediate area right at/next to feet (radius 1, dy 0..-1) so scanning is instant & quiet
     const candidates = [];
-    for (const dy of [0, -1, 1]) {
-      for (let dx = -2; dx <= 2; dx++) {
-        for (let dz = -2; dz <= 2; dz++) {
+    for (const dy of [0, -1]) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
           const dist2 = dx * dx + dz * dz + dy * dy * 2;
           candidates.push({ x: fx + dx, y: fy + dy, z: fz + dz, dist2 });
         }
