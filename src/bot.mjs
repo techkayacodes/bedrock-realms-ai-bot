@@ -2,6 +2,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { DEFAULT_SKIN_PATH, loadBedrockSkinData } from './skin.mjs';
 
 const require = createRequire(import.meta.url);
 const bedrock = require('bedrock-protocol');
@@ -73,6 +74,7 @@ export class BedrockRealmBot {
   constructor(options = {}) {
     this.configuredUsername = options.username || process.env.MINECRAFT_USERNAME || 'BedrockAIBot';
     this.profilesFolder = options.profilesFolder || process.env.MINECRAFT_AUTH_CACHE || DEFAULT_PROFILES_FOLDER;
+    this.skinPath = options.skinPath || process.env.MINECRAFT_SKIN_PATH || DEFAULT_SKIN_PATH;
     this.log = options.onLog || ((msg) => console.error(`[bedrock-mcp] ${msg}`));
     this.rules = options.rules || null;
     this.onChat = options.onChat || null;
@@ -221,11 +223,20 @@ export class BedrockRealmBot {
     this.inventorySlots = new Array(36).fill(null);
     this.pendingTickActions = [];
 
+    let skinData = undefined;
+    try {
+      skinData = loadBedrockSkinData(this.skinPath);
+      this.log(`Loaded custom Bedrock skin (${skinData.SkinId}, ${skinData.SkinImageWidth}x${skinData.SkinImageHeight})`);
+    } catch (err) {
+      this.log(`Custom skin load skipped (${err?.message || err}), using default skin`);
+    }
+
     const clientOptions = {
       username: this.configuredUsername,
       profilesFolder: this.profilesFolder,
       raknetBackend: 'jsp-raknet',
       nethernet: { webrtcBackend: 'werift' },
+      skinData,
       conLog: (msg) => this.log(String(msg)),
       onMsaCode: (codeData) => {
         this.lastMsaPrompt = {
