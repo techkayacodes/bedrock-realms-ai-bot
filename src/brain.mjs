@@ -340,22 +340,24 @@ export class SteveBrain {
     this.behaviorBusy = true;
     try {
       // Auto-eat whenever hungry (< 18) OR injured and not at full hunger (needs >= 18 hunger to regen HP!)
+      // Use a 60s cooldown so Steve never spams cake probes when no food is around!
       const needsFood =
         (this.bot.hunger != null && this.bot.hunger < 18) ||
         (this.bot.health != null && this.bot.health < 18 && this.bot.hunger != null && this.bot.hunger < 20);
-      if (needsFood && Date.now() - this.lastEatAttemptAt > 15000) {
+      if (needsFood && Date.now() - this.lastEatAttemptAt > 60000) {
         this.lastEatAttemptAt = Date.now();
         const eatRes = await this.bot.eatAnyAvailableFood();
         if (eatRes.ate) {
+          this.lastEatAttemptAt = 0; // allow finishing meal quickly if still below 20
           this.say(
             eatRes.cakeSlices > 0
               ? `mmm ate ${eatRes.cakeSlices} cake slice(s)!! hunger now ${Math.round(eatRes.hunger ?? 20)}/20, healing back up!`
               : `cronch cronch - ate food, hunger back to ${Math.round(eatRes.hunger ?? 20)}/20 and healing up!`,
             { allowDuplicate: true }
           );
-        } else if (this.bot.hunger <= 8 && Date.now() - this.lastHungerQuipAt > 90000) {
+        } else if (this.bot.hunger <= 8 && Date.now() - this.lastHungerQuipAt > 120000) {
           this.lastHungerQuipAt = Date.now();
-          this.say(`yo im starving at ${Math.round(this.bot.hunger)}/20 food - toss me steak/bread or drop a cake right next to me and type !eat!`);
+          this.say(`yo im starving at ${Math.round(this.bot.hunger)}/20 food - toss me steak/bread or put a cake right by my feet and type !eat!`);
         }
       }
 
