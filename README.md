@@ -192,6 +192,7 @@ ssh ubuntu@bedrock-bot-cloud "sudo docker logs -f --tail 40 bedrock-ai-bot"
 * **Auto-Eat & Cake Support:** Automatically eats hand-held food (`item_use click_air` → `completed_using_item` → `item_release`) AND scans/right-clicks placed cakes around the bot's feet (or places a hotbar cake in safe zones) to restore hunger & regenerate HP.
 * **Classic Mojangles Chat Font:** Strips non-ASCII emojis/curly punctuation so Bedrock always renders bot chat in the normal thick Minecraft font (no thin Unicode fallback or `[?]` boxes).
 * **Chest Stashing (`item_stack_request`):** Opens nearby registered/auto-detected chests (or safely places a hotbar chest inside an Approved Build Zone), transfers excess items using Bedrock `1.26.70` `item_stack_request` `place` actions (`legacy_type_id: 1`, odd negative `request_id`), and cleanly closes via `container_close`.
+* **Custom 64×64 Movie Steve Skin (`skins/movie-steve.png`):** Automatically injects a custom Minecraft Movie Steve skin (`src/skin.mjs`) into the Bedrock `clientData` JWT on join (or swap any `64x64` PNG via `MINECRAFT_SKIN_PATH`). Note: players in your Realm must have **Settings → General → Only Allow Trusted Skins** turned **OFF** to see custom non-Marketplace skins!
 * **Pure-JS Cloud Networking:** Uses `jsp-raknet` + `werift` WebRTC NetherNet so Docker builds cleanly with `--ignore-scripts` and zero C++ toolchain needed.
 
 ---
