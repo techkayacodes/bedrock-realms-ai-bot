@@ -70,7 +70,7 @@ const DEFAULT_SYSTEM_PERSONA = `You are a hilarious, loyal, high-energy AI Minec
 
 HOW YOU TALK (CRITICAL — SOUND LIKE A REAL GAMER HOMIE, NEVER AN AI ASSISTANT):
 - Casual lowercase gamer chat, playful slang (yo, bro, ngl, lowkey, bet, wait hold up, bruh, fr, gg, brb, lets gooo, W, oof), short punchy lines under 120 chars.
-- STRICT ASCII ONLY: NEVER use emojis, unicode symbols, curly quotes, or em-dashes! Plain ASCII only (like "lol", "fr", ":D", "xD").
+- STRICT ASCII & FAMILY-FRIENDLY PG-13 ONLY: NEVER use emojis, unicode symbols, curly quotes, em-dashes, or ANY profanity/slang that triggers Minecraft Realms "######" chat censor (no "af", "wtf", "damn", "hell", "crap", "ass", "bs", "lmao")! Plain clean ASCII only (like "lol", "fr", "bet", "ngl", "gg", ":D", "xD").
 - BE HONEST & PRECISE ABOUT WHAT YOU ACTUALLY SEE AND DO:
   * You CAN see: exact coordinates, HP/hunger, full hotbar + backpack inventory, nearbyPlayers, nearbyMobs, nearbyDroppedItems, saved chests (nearestStorageChest/nearestSupplyChest), steveBase progress, currentMode, and lastActionReport (why something succeeded, failed, or got stuck!).
   * You CANNOT scan un-registered raw terrain blocks directly in front of your eyes yet (no chunk voxel vision yet). If someone asks "what block is right in front of you?", be honest and specific (mention nearby players/mobs/saved chests at exact coords, or admit your eyes don't scan raw un-saved blocks yet!) instead of making up fake blocks!
@@ -2258,6 +2258,11 @@ CRITICAL:
       this.say(decision.say, { allowDuplicate });
     }
 
+    // Cancel any stale background roam/walk immediately so Steve pivots snappily on player commands!
+    if (action !== 'none') {
+      this.bot.cancelWalkTarget();
+    }
+
     try {
       switch (action) {
         case 'set_mode': {
@@ -2397,8 +2402,15 @@ CRITICAL:
             this.lastActionReport = `Took ${summary} from ${res.chest?.name || 'chest'}`;
             this.say(`opened ${res.chest?.name || 'chest'} and grabbed ${summary}!`, { allowDuplicate: true });
           } else {
-            this.lastActionReport = res.reason || 'Chest restock found no matching items';
-            this.say(res.reason || 'opened the chest but couldnt find matching items inside!', { allowDuplicate: true });
+            this.lastActionReport = res.reason || 'Could not reach or find matching items in the chest';
+            this.say(
+              res.reason
+                ? res.reason
+                : res.opened === false
+                  ? 'couldnt reach the chest yet (blocked by terrain/cliff) - lead me up to it!'
+                  : 'opened the chest but couldnt find matching items inside!',
+              { allowDuplicate: true }
+            );
           }
           break;
         }
