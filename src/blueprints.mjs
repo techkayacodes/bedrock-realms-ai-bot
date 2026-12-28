@@ -219,33 +219,170 @@ export const BLUEPRINTS = {
 
   steve_base: {
     id: 'steve_base',
-    name: "Steve's Personal Survival Base",
+    name: "Steve's Furnished Survival Base (9x9)",
     category: 'base',
     inspirationUrl: 'https://brictora.build',
-    vibe: 'cozy 7x7 survival cabin with corner timber pillars, front doorway, side/back windows, and roof trim for Steve to call home',
-    dimensions: { width: 7, depth: 7, height: 4 },
-    materialsNeeded: { cobblestone: 48, spruce_planks: 36, spruce_log: 16, torch: 4, chest: 2, crafting_table: 1, furnace: 1 },
+    vibe: '9x9 survival cabin with timber corner pillars, framed windows, roof trim, and 4 dedicated interior corner bays (NW: crafting table & furnaces, NE: double storage chests, SW: bed & torch alcove, SE: utility/light corner)',
+    dimensions: { width: 9, depth: 9, height: 4 },
+    materialsNeeded: {
+      stone_bricks: 64,
+      cobblestone: 48,
+      spruce_planks: 48,
+      spruce_log: 16,
+      crafting_table: 1,
+      furnace: 2,
+      chest: 2,
+      bed: 1,
+      torch: 4,
+    },
     blocks: [
-      // Layer 0 (y=0): Solid 7x7 foundation ring with front doorway at (dx=3, dz=6)
+      // Layer 0 (dy=0): Stone/cobble perimeter foundation with corner timber pillars & front doorway (dx=4, dz=8)
+      { dx: 0, dy: 0, dz: 0, tag: 'trim' }, { dx: 1, dy: 0, dz: 0, tag: 'wall' }, { dx: 2, dy: 0, dz: 0, tag: 'wall' }, { dx: 3, dy: 0, dz: 0, tag: 'wall' }, { dx: 4, dy: 0, dz: 0, tag: 'wall' }, { dx: 5, dy: 0, dz: 0, tag: 'wall' }, { dx: 6, dy: 0, dz: 0, tag: 'wall' }, { dx: 7, dy: 0, dz: 0, tag: 'wall' }, { dx: 8, dy: 0, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 0, dz: 1, tag: 'wall' }, { dx: 0, dy: 0, dz: 2, tag: 'wall' }, { dx: 0, dy: 0, dz: 3, tag: 'wall' }, { dx: 0, dy: 0, dz: 4, tag: 'wall' }, { dx: 0, dy: 0, dz: 5, tag: 'wall' }, { dx: 0, dy: 0, dz: 6, tag: 'wall' }, { dx: 0, dy: 0, dz: 7, tag: 'wall' },
+      { dx: 8, dy: 0, dz: 1, tag: 'wall' }, { dx: 8, dy: 0, dz: 2, tag: 'wall' }, { dx: 8, dy: 0, dz: 3, tag: 'wall' }, { dx: 8, dy: 0, dz: 4, tag: 'wall' }, { dx: 8, dy: 0, dz: 5, tag: 'wall' }, { dx: 8, dy: 0, dz: 6, tag: 'wall' }, { dx: 8, dy: 0, dz: 7, tag: 'wall' },
+      { dx: 0, dy: 0, dz: 8, tag: 'trim' }, { dx: 1, dy: 0, dz: 8, tag: 'wall' }, { dx: 2, dy: 0, dz: 8, tag: 'wall' }, { dx: 3, dy: 0, dz: 8, tag: 'wall' }, { dx: 5, dy: 0, dz: 8, tag: 'wall' }, { dx: 6, dy: 0, dz: 8, tag: 'wall' }, { dx: 7, dy: 0, dz: 8, tag: 'wall' }, { dx: 8, dy: 0, dz: 8, tag: 'trim' },
+
+      // Interior Corner Alcoves (dy=0) — placed with real stations if Steve has them, or left cleanly open as dedicated bays!
+      // NW Workshop Corner (dx=1, dz=1..3): crafting table + 2 furnaces
+      { dx: 1, dy: 0, dz: 1, tag: 'crafting_table', optional: true },
+      { dx: 1, dy: 0, dz: 2, tag: 'furnace', optional: true },
+      { dx: 1, dy: 0, dz: 3, tag: 'furnace', optional: true },
+      // NE Storage Corner (dx=6..7, dz=1): double chest bay (auto-registered as SteveBaseChest!)
+      { dx: 6, dy: 0, dz: 1, tag: 'chest', optional: true },
+      { dx: 7, dy: 0, dz: 1, tag: 'chest', optional: true },
+      // SW Bedroom Corner (dx=1, dz=6..7): dedicated bed space + bedside torch
+      { dx: 1, dy: 0, dz: 7, tag: 'bed', optional: true },
+      { dx: 2, dy: 0, dz: 7, tag: 'light', optional: true },
+      // SE Utility / Light Corner (dx=7, dz=7)
+      { dx: 7, dy: 0, dz: 7, tag: 'light', optional: true },
+
+      // Layer 1 (dy=1): Wood plank walls with framed windows on N/W/E walls & doorway open at (dx=4, dz=8)
+      { dx: 0, dy: 1, dz: 0, tag: 'trim' }, { dx: 1, dy: 1, dz: 0, tag: 'wood' }, { dx: 2, dy: 1, dz: 0, tag: 'wood' }, { dx: 3, dy: 1, dz: 0, tag: 'glass', optional: true }, { dx: 4, dy: 1, dz: 0, tag: 'glass', optional: true }, { dx: 5, dy: 1, dz: 0, tag: 'glass', optional: true }, { dx: 6, dy: 1, dz: 0, tag: 'wood' }, { dx: 7, dy: 1, dz: 0, tag: 'wood' }, { dx: 8, dy: 1, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 1, dz: 1, tag: 'wood' }, { dx: 0, dy: 1, dz: 2, tag: 'wood' }, { dx: 0, dy: 1, dz: 3, tag: 'glass', optional: true }, { dx: 0, dy: 1, dz: 4, tag: 'glass', optional: true }, { dx: 0, dy: 1, dz: 5, tag: 'glass', optional: true }, { dx: 0, dy: 1, dz: 6, tag: 'wood' }, { dx: 0, dy: 1, dz: 7, tag: 'wood' },
+      { dx: 8, dy: 1, dz: 1, tag: 'wood' }, { dx: 8, dy: 1, dz: 2, tag: 'wood' }, { dx: 8, dy: 1, dz: 3, tag: 'glass', optional: true }, { dx: 8, dy: 1, dz: 4, tag: 'glass', optional: true }, { dx: 8, dy: 1, dz: 5, tag: 'glass', optional: true }, { dx: 8, dy: 1, dz: 6, tag: 'wood' }, { dx: 8, dy: 1, dz: 7, tag: 'wood' },
+      { dx: 0, dy: 1, dz: 8, tag: 'trim' }, { dx: 1, dy: 1, dz: 8, tag: 'wood' }, { dx: 2, dy: 1, dz: 8, tag: 'wood' }, { dx: 3, dy: 1, dz: 8, tag: 'wood' }, { dx: 5, dy: 1, dz: 8, tag: 'wood' }, { dx: 6, dy: 1, dz: 8, tag: 'wood' }, { dx: 7, dy: 1, dz: 8, tag: 'wood' }, { dx: 8, dy: 1, dz: 8, tag: 'trim' },
+
+      // Layer 2 (dy=2): Full upper wall band & doorway lintel + corner timber pillars
+      { dx: 0, dy: 2, dz: 0, tag: 'trim' }, { dx: 1, dy: 2, dz: 0, tag: 'wood' }, { dx: 2, dy: 2, dz: 0, tag: 'wood' }, { dx: 3, dy: 2, dz: 0, tag: 'wood' }, { dx: 4, dy: 2, dz: 0, tag: 'wood' }, { dx: 5, dy: 2, dz: 0, tag: 'wood' }, { dx: 6, dy: 2, dz: 0, tag: 'wood' }, { dx: 7, dy: 2, dz: 0, tag: 'wood' }, { dx: 8, dy: 2, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 2, dz: 1, tag: 'wood' }, { dx: 0, dy: 2, dz: 2, tag: 'wood' }, { dx: 0, dy: 2, dz: 3, tag: 'wood' }, { dx: 0, dy: 2, dz: 4, tag: 'wood' }, { dx: 0, dy: 2, dz: 5, tag: 'wood' }, { dx: 0, dy: 2, dz: 6, tag: 'wood' }, { dx: 0, dy: 2, dz: 7, tag: 'wood' },
+      { dx: 8, dy: 2, dz: 1, tag: 'wood' }, { dx: 8, dy: 2, dz: 2, tag: 'wood' }, { dx: 8, dy: 2, dz: 3, tag: 'wood' }, { dx: 8, dy: 2, dz: 4, tag: 'wood' }, { dx: 8, dy: 2, dz: 5, tag: 'wood' }, { dx: 8, dy: 2, dz: 6, tag: 'wood' }, { dx: 8, dy: 2, dz: 7, tag: 'wood' },
+      { dx: 0, dy: 2, dz: 8, tag: 'trim' }, { dx: 1, dy: 2, dz: 8, tag: 'wood' }, { dx: 2, dy: 2, dz: 8, tag: 'wood' }, { dx: 3, dy: 2, dz: 8, tag: 'wood' }, { dx: 4, dy: 2, dz: 8, tag: 'wood' }, { dx: 5, dy: 2, dz: 8, tag: 'wood' }, { dx: 6, dy: 2, dz: 8, tag: 'wood' }, { dx: 7, dy: 2, dz: 8, tag: 'wood' }, { dx: 8, dy: 2, dz: 8, tag: 'trim' },
+
+      // Layer 3 (dy=3): Stone roof cornice trim & corner caps + top corner torches
+      { dx: 0, dy: 3, dz: 0, tag: 'trim' }, { dx: 1, dy: 3, dz: 0, tag: 'wall' }, { dx: 2, dy: 3, dz: 0, tag: 'wall' }, { dx: 3, dy: 3, dz: 0, tag: 'wall' }, { dx: 4, dy: 3, dz: 0, tag: 'wall' }, { dx: 5, dy: 3, dz: 0, tag: 'wall' }, { dx: 6, dy: 3, dz: 0, tag: 'wall' }, { dx: 7, dy: 3, dz: 0, tag: 'wall' }, { dx: 8, dy: 3, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 3, dz: 1, tag: 'wall' }, { dx: 0, dy: 3, dz: 2, tag: 'wall' }, { dx: 0, dy: 3, dz: 3, tag: 'wall' }, { dx: 0, dy: 3, dz: 4, tag: 'wall' }, { dx: 0, dy: 3, dz: 5, tag: 'wall' }, { dx: 0, dy: 3, dz: 6, tag: 'wall' }, { dx: 0, dy: 3, dz: 7, tag: 'wall' },
+      { dx: 8, dy: 3, dz: 1, tag: 'wall' }, { dx: 8, dy: 3, dz: 2, tag: 'wall' }, { dx: 8, dy: 3, dz: 3, tag: 'wall' }, { dx: 8, dy: 3, dz: 4, tag: 'wall' }, { dx: 8, dy: 3, dz: 5, tag: 'wall' }, { dx: 8, dy: 3, dz: 6, tag: 'wall' }, { dx: 8, dy: 3, dz: 7, tag: 'wall' },
+      { dx: 0, dy: 3, dz: 8, tag: 'trim' }, { dx: 1, dy: 3, dz: 8, tag: 'wall' }, { dx: 2, dy: 3, dz: 8, tag: 'wall' }, { dx: 3, dy: 3, dz: 8, tag: 'wall' }, { dx: 4, dy: 3, dz: 8, tag: 'wall' }, { dx: 5, dy: 3, dz: 8, tag: 'wall' }, { dx: 6, dy: 3, dz: 8, tag: 'wall' }, { dx: 7, dy: 3, dz: 8, tag: 'wall' }, { dx: 8, dy: 3, dz: 8, tag: 'trim' },
+    ],
+  },
+
+  cozy_cabin: {
+    id: 'cozy_cabin',
+    name: 'Furnished Starter Cottage (7x7)',
+    category: 'base',
+    inspirationUrl: 'https://brictora.build',
+    vibe: 'compact 7x7 timber-framed starter house with dedicated corner bays for crafting table, furnace, double chest, and bed',
+    dimensions: { width: 7, depth: 7, height: 4 },
+    materialsNeeded: { stone_bricks: 36, spruce_planks: 36, spruce_log: 16, crafting_table: 1, furnace: 1, chest: 2, bed: 1, torch: 2 },
+    blocks: [
+      // Layer 0 foundation ring + doorway at (dx=3, dz=6)
       { dx: 0, dy: 0, dz: 0, tag: 'trim' }, { dx: 1, dy: 0, dz: 0, tag: 'wall' }, { dx: 2, dy: 0, dz: 0, tag: 'wall' }, { dx: 3, dy: 0, dz: 0, tag: 'wall' }, { dx: 4, dy: 0, dz: 0, tag: 'wall' }, { dx: 5, dy: 0, dz: 0, tag: 'wall' }, { dx: 6, dy: 0, dz: 0, tag: 'trim' },
       { dx: 0, dy: 0, dz: 1, tag: 'wall' }, { dx: 0, dy: 0, dz: 2, tag: 'wall' }, { dx: 0, dy: 0, dz: 3, tag: 'wall' }, { dx: 0, dy: 0, dz: 4, tag: 'wall' }, { dx: 0, dy: 0, dz: 5, tag: 'wall' },
       { dx: 6, dy: 0, dz: 1, tag: 'wall' }, { dx: 6, dy: 0, dz: 2, tag: 'wall' }, { dx: 6, dy: 0, dz: 3, tag: 'wall' }, { dx: 6, dy: 0, dz: 4, tag: 'wall' }, { dx: 6, dy: 0, dz: 5, tag: 'wall' },
       { dx: 0, dy: 0, dz: 6, tag: 'trim' }, { dx: 1, dy: 0, dz: 6, tag: 'wall' }, { dx: 2, dy: 0, dz: 6, tag: 'wall' }, { dx: 4, dy: 0, dz: 6, tag: 'wall' }, { dx: 5, dy: 0, dz: 6, tag: 'wall' }, { dx: 6, dy: 0, dz: 6, tag: 'trim' },
-      // Layer 1 (y=1): Walls with doorway gap (dx=3,dz=6) and window gaps on sides & back
-      { dx: 0, dy: 1, dz: 0, tag: 'trim' }, { dx: 1, dy: 1, dz: 0, tag: 'wood' }, { dx: 2, dy: 1, dz: 0, tag: 'wood' }, { dx: 4, dy: 1, dz: 0, tag: 'wood' }, { dx: 5, dy: 1, dz: 0, tag: 'wood' }, { dx: 6, dy: 1, dz: 0, tag: 'trim' },
-      { dx: 0, dy: 1, dz: 1, tag: 'wood' }, { dx: 0, dy: 1, dz: 2, tag: 'wood' }, { dx: 0, dy: 1, dz: 4, tag: 'wood' }, { dx: 0, dy: 1, dz: 5, tag: 'wood' },
-      { dx: 6, dy: 1, dz: 1, tag: 'wood' }, { dx: 6, dy: 1, dz: 2, tag: 'wood' }, { dx: 6, dy: 1, dz: 4, tag: 'wood' }, { dx: 6, dy: 1, dz: 5, tag: 'wood' },
+      // 4 Dedicated Corner Bays inside cottage
+      { dx: 1, dy: 0, dz: 1, tag: 'crafting_table', optional: true },
+      { dx: 1, dy: 0, dz: 2, tag: 'furnace', optional: true },
+      { dx: 4, dy: 0, dz: 1, tag: 'chest', optional: true },
+      { dx: 5, dy: 0, dz: 1, tag: 'chest', optional: true },
+      { dx: 1, dy: 0, dz: 5, tag: 'bed', optional: true },
+      { dx: 5, dy: 0, dz: 5, tag: 'light', optional: true },
+      // Layer 1 walls with centered side & back windows
+      { dx: 0, dy: 1, dz: 0, tag: 'trim' }, { dx: 1, dy: 1, dz: 0, tag: 'wood' }, { dx: 2, dy: 1, dz: 0, tag: 'wood' }, { dx: 3, dy: 1, dz: 0, tag: 'glass', optional: true }, { dx: 4, dy: 1, dz: 0, tag: 'wood' }, { dx: 5, dy: 1, dz: 0, tag: 'wood' }, { dx: 6, dy: 1, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 1, dz: 1, tag: 'wood' }, { dx: 0, dy: 1, dz: 2, tag: 'wood' }, { dx: 0, dy: 1, dz: 3, tag: 'glass', optional: true }, { dx: 0, dy: 1, dz: 4, tag: 'wood' }, { dx: 0, dy: 1, dz: 5, tag: 'wood' },
+      { dx: 6, dy: 1, dz: 1, tag: 'wood' }, { dx: 6, dy: 1, dz: 2, tag: 'wood' }, { dx: 6, dy: 1, dz: 3, tag: 'glass', optional: true }, { dx: 6, dy: 1, dz: 4, tag: 'wood' }, { dx: 6, dy: 1, dz: 5, tag: 'wood' },
       { dx: 0, dy: 1, dz: 6, tag: 'trim' }, { dx: 1, dy: 1, dz: 6, tag: 'wood' }, { dx: 2, dy: 1, dz: 6, tag: 'wood' }, { dx: 4, dy: 1, dz: 6, tag: 'wood' }, { dx: 5, dy: 1, dz: 6, tag: 'wood' }, { dx: 6, dy: 1, dz: 6, tag: 'trim' },
-      // Layer 2 (y=2): Upper wall band & doorway lintel
+      // Layer 2 upper walls + doorway lintel
       { dx: 0, dy: 2, dz: 0, tag: 'trim' }, { dx: 1, dy: 2, dz: 0, tag: 'wood' }, { dx: 2, dy: 2, dz: 0, tag: 'wood' }, { dx: 3, dy: 2, dz: 0, tag: 'wood' }, { dx: 4, dy: 2, dz: 0, tag: 'wood' }, { dx: 5, dy: 2, dz: 0, tag: 'wood' }, { dx: 6, dy: 2, dz: 0, tag: 'trim' },
       { dx: 0, dy: 2, dz: 1, tag: 'wood' }, { dx: 0, dy: 2, dz: 2, tag: 'wood' }, { dx: 0, dy: 2, dz: 3, tag: 'wood' }, { dx: 0, dy: 2, dz: 4, tag: 'wood' }, { dx: 0, dy: 2, dz: 5, tag: 'wood' },
       { dx: 6, dy: 2, dz: 1, tag: 'wood' }, { dx: 6, dy: 2, dz: 2, tag: 'wood' }, { dx: 6, dy: 2, dz: 3, tag: 'wood' }, { dx: 6, dy: 2, dz: 4, tag: 'wood' }, { dx: 6, dy: 2, dz: 5, tag: 'wood' },
       { dx: 0, dy: 2, dz: 6, tag: 'trim' }, { dx: 1, dy: 2, dz: 6, tag: 'wood' }, { dx: 2, dy: 2, dz: 6, tag: 'wood' }, { dx: 3, dy: 2, dz: 6, tag: 'wood' }, { dx: 4, dy: 2, dz: 6, tag: 'wood' }, { dx: 5, dy: 2, dz: 6, tag: 'wood' }, { dx: 6, dy: 2, dz: 6, tag: 'trim' },
-      // Layer 3 (y=3): Roof perimeter trim & corner finials
+      // Layer 3 roof trim
       { dx: 0, dy: 3, dz: 0, tag: 'trim' }, { dx: 1, dy: 3, dz: 0, tag: 'wall' }, { dx: 2, dy: 3, dz: 0, tag: 'wall' }, { dx: 3, dy: 3, dz: 0, tag: 'wall' }, { dx: 4, dy: 3, dz: 0, tag: 'wall' }, { dx: 5, dy: 3, dz: 0, tag: 'wall' }, { dx: 6, dy: 3, dz: 0, tag: 'trim' },
       { dx: 0, dy: 3, dz: 1, tag: 'wall' }, { dx: 0, dy: 3, dz: 2, tag: 'wall' }, { dx: 0, dy: 3, dz: 3, tag: 'wall' }, { dx: 0, dy: 3, dz: 4, tag: 'wall' }, { dx: 0, dy: 3, dz: 5, tag: 'wall' },
       { dx: 6, dy: 3, dz: 1, tag: 'wall' }, { dx: 6, dy: 3, dz: 2, tag: 'wall' }, { dx: 6, dy: 3, dz: 3, tag: 'wall' }, { dx: 6, dy: 3, dz: 4, tag: 'wall' }, { dx: 6, dy: 3, dz: 5, tag: 'wall' },
       { dx: 0, dy: 3, dz: 6, tag: 'trim' }, { dx: 1, dy: 3, dz: 6, tag: 'wall' }, { dx: 2, dy: 3, dz: 6, tag: 'wall' }, { dx: 3, dy: 3, dz: 6, tag: 'wall' }, { dx: 4, dy: 3, dz: 6, tag: 'wall' }, { dx: 5, dy: 3, dz: 6, tag: 'wall' }, { dx: 6, dy: 3, dz: 6, tag: 'trim' },
+    ],
+  },
+
+  blacksmith_workshop: {
+    id: 'blacksmith_workshop',
+    name: 'Stone Blacksmith Forge & Workshop (9x7)',
+    category: 'workshop',
+    inspirationUrl: 'https://brictora.build',
+    vibe: '9x7 stone-brick forge with a 4-block chimney stack, twin furnace bay, crafting station corner, and double chest storage corner',
+    dimensions: { width: 9, depth: 7, height: 4 },
+    materialsNeeded: { stone_bricks: 64, cobblestone: 48, spruce_log: 16, furnace: 3, crafting_table: 1, chest: 2, torch: 4 },
+    blocks: [
+      // Layer 0 stone foundation + wide open forge entrance at front (dx=3..5, dz=6)
+      { dx: 0, dy: 0, dz: 0, tag: 'trim' }, { dx: 1, dy: 0, dz: 0, tag: 'wall' }, { dx: 2, dy: 0, dz: 0, tag: 'wall' }, { dx: 3, dy: 0, dz: 0, tag: 'wall' }, { dx: 4, dy: 0, dz: 0, tag: 'wall' }, { dx: 5, dy: 0, dz: 0, tag: 'wall' }, { dx: 6, dy: 0, dz: 0, tag: 'wall' }, { dx: 7, dy: 0, dz: 0, tag: 'wall' }, { dx: 8, dy: 0, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 0, dz: 1, tag: 'wall' }, { dx: 0, dy: 0, dz: 2, tag: 'wall' }, { dx: 0, dy: 0, dz: 3, tag: 'wall' }, { dx: 0, dy: 0, dz: 4, tag: 'wall' }, { dx: 0, dy: 0, dz: 5, tag: 'wall' },
+      { dx: 8, dy: 0, dz: 1, tag: 'wall' }, { dx: 8, dy: 0, dz: 2, tag: 'wall' }, { dx: 8, dy: 0, dz: 3, tag: 'wall' }, { dx: 8, dy: 0, dz: 4, tag: 'wall' }, { dx: 8, dy: 0, dz: 5, tag: 'wall' },
+      { dx: 0, dy: 0, dz: 6, tag: 'trim' }, { dx: 1, dy: 0, dz: 6, tag: 'wall' }, { dx: 2, dy: 0, dz: 6, tag: 'wall' }, { dx: 6, dy: 0, dz: 6, tag: 'wall' }, { dx: 7, dy: 0, dz: 6, tag: 'wall' }, { dx: 8, dy: 0, dz: 6, tag: 'trim' },
+      // Dedicated Forge Corners: NW Smelting Row (3 furnaces), NE Storage (2 chests), SW Crafting Corner
+      { dx: 1, dy: 0, dz: 1, tag: 'furnace', optional: true },
+      { dx: 2, dy: 0, dz: 1, tag: 'furnace', optional: true },
+      { dx: 3, dy: 0, dz: 1, tag: 'furnace', optional: true },
+      { dx: 6, dy: 0, dz: 1, tag: 'chest', optional: true },
+      { dx: 7, dy: 0, dz: 1, tag: 'chest', optional: true },
+      { dx: 1, dy: 0, dz: 5, tag: 'crafting_table', optional: true },
+      { dx: 7, dy: 0, dz: 5, tag: 'light', optional: true },
+      // Layer 1 walls + stone chimney pillars
+      { dx: 0, dy: 1, dz: 0, tag: 'trim' }, { dx: 1, dy: 1, dz: 0, tag: 'wall' }, { dx: 2, dy: 1, dz: 0, tag: 'wall' }, { dx: 3, dy: 1, dz: 0, tag: 'wall' }, { dx: 4, dy: 1, dz: 0, tag: 'wall' }, { dx: 5, dy: 1, dz: 0, tag: 'wall' }, { dx: 6, dy: 1, dz: 0, tag: 'wall' }, { dx: 7, dy: 1, dz: 0, tag: 'wall' }, { dx: 8, dy: 1, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 1, dz: 1, tag: 'wall' }, { dx: 0, dy: 1, dz: 2, tag: 'wall' }, { dx: 0, dy: 1, dz: 4, tag: 'wall' }, { dx: 0, dy: 1, dz: 5, tag: 'wall' },
+      { dx: 8, dy: 1, dz: 1, tag: 'wall' }, { dx: 8, dy: 1, dz: 2, tag: 'wall' }, { dx: 8, dy: 1, dz: 4, tag: 'wall' }, { dx: 8, dy: 1, dz: 5, tag: 'wall' },
+      { dx: 0, dy: 1, dz: 6, tag: 'trim' }, { dx: 1, dy: 1, dz: 6, tag: 'wall' }, { dx: 7, dy: 1, dz: 6, tag: 'wall' }, { dx: 8, dy: 1, dz: 6, tag: 'trim' },
+      // Layer 2 upper walls + front arch beam
+      { dx: 0, dy: 2, dz: 0, tag: 'trim' }, { dx: 1, dy: 2, dz: 0, tag: 'wall' }, { dx: 2, dy: 2, dz: 0, tag: 'wall' }, { dx: 3, dy: 2, dz: 0, tag: 'wall' }, { dx: 4, dy: 2, dz: 0, tag: 'wall' }, { dx: 5, dy: 2, dz: 0, tag: 'wall' }, { dx: 6, dy: 2, dz: 0, tag: 'wall' }, { dx: 7, dy: 2, dz: 0, tag: 'wall' }, { dx: 8, dy: 2, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 2, dz: 1, tag: 'wall' }, { dx: 0, dy: 2, dz: 2, tag: 'wall' }, { dx: 0, dy: 2, dz: 3, tag: 'wall' }, { dx: 0, dy: 2, dz: 4, tag: 'wall' }, { dx: 0, dy: 2, dz: 5, tag: 'wall' },
+      { dx: 8, dy: 2, dz: 1, tag: 'wall' }, { dx: 8, dy: 2, dz: 2, tag: 'wall' }, { dx: 8, dy: 2, dz: 3, tag: 'wall' }, { dx: 8, dy: 2, dz: 4, tag: 'wall' }, { dx: 8, dy: 2, dz: 5, tag: 'wall' },
+      { dx: 0, dy: 2, dz: 6, tag: 'trim' }, { dx: 1, dy: 2, dz: 6, tag: 'wood' }, { dx: 2, dy: 2, dz: 6, tag: 'wood' }, { dx: 3, dy: 2, dz: 6, tag: 'wood' }, { dx: 4, dy: 2, dz: 6, tag: 'wood' }, { dx: 5, dy: 2, dz: 6, tag: 'wood' }, { dx: 6, dy: 2, dz: 6, tag: 'wood' }, { dx: 7, dy: 2, dz: 6, tag: 'wood' }, { dx: 8, dy: 2, dz: 6, tag: 'trim' },
+      // Layer 3 chimney top (NW corner) & parapet trim
+      { dx: 1, dy: 3, dz: 0, tag: 'wall' }, { dx: 2, dy: 3, dz: 0, tag: 'wall' }, { dx: 3, dy: 3, dz: 0, tag: 'wall' },
+      { dx: 0, dy: 3, dz: 0, tag: 'trim' }, { dx: 8, dy: 3, dz: 0, tag: 'trim' }, { dx: 0, dy: 3, dz: 6, tag: 'trim' }, { dx: 8, dy: 3, dz: 6, tag: 'trim' },
+    ],
+  },
+
+  watchtower_keep: {
+    id: 'watchtower_keep',
+    name: 'Medieval Watchtower Keep (5x5)',
+    category: 'defense',
+    inspirationUrl: 'https://brictora.build',
+    vibe: '5x5 tall stone-brick guard keep with ground-floor armory chest & crafting corner and crenelated battlements on top',
+    dimensions: { width: 5, depth: 5, height: 5 },
+    materialsNeeded: { stone_bricks: 56, spruce_log: 16, chest: 1, crafting_table: 1, torch: 4 },
+    blocks: [
+      // Layer 0 base + front door (dx=2, dz=4)
+      { dx: 0, dy: 0, dz: 0, tag: 'trim' }, { dx: 1, dy: 0, dz: 0, tag: 'wall' }, { dx: 2, dy: 0, dz: 0, tag: 'wall' }, { dx: 3, dy: 0, dz: 0, tag: 'wall' }, { dx: 4, dy: 0, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 0, dz: 1, tag: 'wall' }, { dx: 0, dy: 0, dz: 2, tag: 'wall' }, { dx: 0, dy: 0, dz: 3, tag: 'wall' },
+      { dx: 4, dy: 0, dz: 1, tag: 'wall' }, { dx: 4, dy: 0, dz: 2, tag: 'wall' }, { dx: 4, dy: 0, dz: 3, tag: 'wall' },
+      { dx: 0, dy: 0, dz: 4, tag: 'trim' }, { dx: 1, dy: 0, dz: 4, tag: 'wall' }, { dx: 3, dy: 0, dz: 4, tag: 'wall' }, { dx: 4, dy: 0, dz: 4, tag: 'trim' },
+      // Interior corners: NW chest, NE crafting_table, SW torch
+      { dx: 1, dy: 0, dz: 1, tag: 'chest', optional: true },
+      { dx: 3, dy: 0, dz: 1, tag: 'crafting_table', optional: true },
+      { dx: 1, dy: 0, dz: 3, tag: 'light', optional: true },
+      // Layer 1..2 tower shaft
+      { dx: 0, dy: 1, dz: 0, tag: 'trim' }, { dx: 1, dy: 1, dz: 0, tag: 'wall' }, { dx: 3, dy: 1, dz: 0, tag: 'wall' }, { dx: 4, dy: 1, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 1, dz: 1, tag: 'wall' }, { dx: 0, dy: 1, dz: 3, tag: 'wall' }, { dx: 4, dy: 1, dz: 1, tag: 'wall' }, { dx: 4, dy: 1, dz: 3, tag: 'wall' },
+      { dx: 0, dy: 1, dz: 4, tag: 'trim' }, { dx: 1, dy: 1, dz: 4, tag: 'wall' }, { dx: 3, dy: 1, dz: 4, tag: 'wall' }, { dx: 4, dy: 1, dz: 4, tag: 'trim' },
+      { dx: 0, dy: 2, dz: 0, tag: 'trim' }, { dx: 1, dy: 2, dz: 0, tag: 'wall' }, { dx: 2, dy: 2, dz: 0, tag: 'wall' }, { dx: 3, dy: 2, dz: 0, tag: 'wall' }, { dx: 4, dy: 2, dz: 0, tag: 'trim' },
+      { dx: 0, dy: 2, dz: 1, tag: 'wall' }, { dx: 0, dy: 2, dz: 2, tag: 'wall' }, { dx: 0, dy: 2, dz: 3, tag: 'wall' },
+      { dx: 4, dy: 2, dz: 1, tag: 'wall' }, { dx: 4, dy: 2, dz: 2, tag: 'wall' }, { dx: 4, dy: 2, dz: 3, tag: 'wall' },
+      { dx: 0, dy: 2, dz: 4, tag: 'trim' }, { dx: 1, dy: 2, dz: 4, tag: 'wall' }, { dx: 2, dy: 2, dz: 4, tag: 'wall' }, { dx: 3, dy: 2, dz: 4, tag: 'wall' }, { dx: 4, dy: 2, dz: 4, tag: 'trim' },
+      // Layer 3 battlements (crenelations!)
+      { dx: 0, dy: 3, dz: 0, tag: 'wall' }, { dx: 2, dy: 3, dz: 0, tag: 'wall' }, { dx: 4, dy: 3, dz: 0, tag: 'wall' },
+      { dx: 0, dy: 3, dz: 2, tag: 'wall' }, { dx: 4, dy: 3, dz: 2, tag: 'wall' },
+      { dx: 0, dy: 3, dz: 4, tag: 'wall' }, { dx: 2, dy: 3, dz: 4, tag: 'wall' }, { dx: 4, dy: 3, dz: 4, tag: 'wall' },
     ],
   },
 };
