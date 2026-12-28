@@ -116,6 +116,7 @@ export class BedrockRealmBot {
     // Item registry, recipe index, block runtime cache & inventory tracking
     this.itemIdToName = new Map();
     this.recipesByOutput = new Map(); // output item name -> [{ networkId, type, width, height, inputs, outputCount, block }]
+    this.craftDisabledUntil = 0; // circuit breaker so a rejected craft packet NEVER causes a disconnect loop
     this.knownBlockRuntimeIds = new Map(); // "x,y,z" -> block_runtime_id (from update_block)
     this.inventorySlots = new Array(36).fill(null); // 0..8 hotbar, 9..35 main inventory
     this.armorSlots = new Array(4).fill(null); // 0=helmet, 1=chestplate, 2=leggings, 3=boots
@@ -2739,6 +2740,13 @@ export class BedrockRealmBot {
       const opened = await this.openContainerAt(c.x, c.y, c.z, 320);
       if (opened) {
         if (opened.window_type === 'workbench') {
+          this.rules?.addCraftingTable({
+            name: `CraftingTable_${c.x}_${c.z}`,
+            x: c.x,
+            y: c.y,
+            z: c.z,
+            dimension: this.dimension,
+          });
           return { x: c.x, y: c.y, z: c.z, opened };
         }
         await this.closeOpenContainer();
@@ -2748,12 +2756,134 @@ export class BedrockRealmBot {
   }
 
   /**
+   * Look for an existing Crafting Table within `maxRadius` (default 20 blocks).
+   * If NONE exists within 20 blocks, automatically CRAFT one (converting logs -> planks -> crafting_table
+   * in the 2x2 inventory grid if needed), PLACE it safely in the base / Approved Build Zone,
+   * register it in world-rules.json, and open it!
+   */
+  async findOrMakeCraftingTable(maxRadius = 20) {
+    this.ensureSpawned();
+
+    // 1. Check already-registered crafting tables within 20 blocks!
+    const known = this.rules?.getNearestCraftingTable(this.position, maxRadius);
+    if (known) {
+      if (Math.hypot(this.position.x - (known.x + 0.5), this.position.z - (known.z + 0.5)) > 3.5) {
+        await this.travelTo({ x: known.x + 0.5, y: known.y + 1, z: known.z + 0.5, stopRadius: 2.2, sprint: true, maxDurationMs: 12000 });
+      }
+      const opened = await this.openContainerAt(known.x, known.y, known.z, 1200);
+      if (opened && opened.window_type === 'workbench') {
+        return { opened: true, source: 'saved', pos: known };
+      }
+      if (opened) await this.closeOpenContainer();
+    }
+
+    // 2. Scan immediately around Steve's current position
+    const rightHere = await this.findAdjacentCraftingTable(this.position);
+    if (rightHere) {
+      return { opened: true, source: 'adjacent', pos: rightHere };
+    }
+
+    // 3. Check nearby landmarks within 20 blocks (Steve's base corner & nearby chests)
+    const probes = [];
+    const base = this.rules?.getSteveBase();
+    if (base?.origin) {
+      const d = Math.hypot(this.position.x - (base.origin.x + 2), this.position.z - (base.origin.z + 2));
+      if (d <= maxRadius) probes.push({ x: base.origin.x + 2, y: base.origin.y + 1.62, z: base.origin.z + 2 });
+    }
+    const nearChest = this.rules?.getNearestChest(this.position, maxRadius) || this.rules?.getNearestSupplyChest(this.position, maxRadius);
+    if (nearChest) {
+      probes.push({ x: nearChest.x + 0.5, y: nearChest.y + 1.62, z: nearChest.z + 0.5 });
+    }
+    for (const p of probes) {
+      await this.travelTo({ x: p.x, y: p.y, z: p.z, stopRadius: 2.2, sprint: true, maxDurationMs: 8000 });
+      const found = await this.findAdjacentCraftingTable(this.position);
+      if (found) {
+        return { opened: true, source: 'scanned_within_20b', pos: found };
+      }
+    }
+
+    // 4. NO crafting table found within 20 blocks -> CRAFT ONE ON THE SPOT & PLACE IT!
+    let tableItem = await this.ensureHotbarHasMatchingItem(/:crafting_table$/);
+    if (!tableItem.found) {
+      // Count planks; if < 4 planks but Steve has wood logs, craft planks first!
+      const invNow = this.getInventory();
+      const allNow = [...invNow.hotbar, ...invNow.backpack];
+      const plankCount = allNow.filter((i) => /_planks$|:planks$/.test(i.name)).reduce((s, i) => s + i.count, 0);
+      const hasLogs = allNow.some((i) => /_log$|:log$|:log2$|_wood$/.test(i.name));
+      if (plankCount < 4 && hasLogs) {
+        await this.craftItem('planks', 2);
+      }
+      const craftedTable = await this.craftItem('crafting_table', 1);
+      if (!craftedTable.crafted) {
+        return {
+          opened: false,
+          reason: `No crafting table within ${maxRadius} blocks, and couldn't craft one (${craftedTable.reason || 'need 4 planks or 1 wood log'})!`,
+        };
+      }
+      tableItem = await this.ensureHotbarHasMatchingItem(/:crafting_table$/);
+    }
+
+    if (!tableItem.found) {
+      return { opened: false, reason: 'Crafted crafting_table but could not move it to hotbar.' };
+    }
+
+    // Make sure we are inside an Approved Build Zone before placing the new Crafting Table!
+    if (this.rules && !this.rules.checkApprovedBuild(this.position)) {
+      const targetSpot = base?.origin
+        ? { x: base.origin.x + 2, y: base.origin.y + 1, z: base.origin.z + 2 }
+        : this.rules.data.approvedBuildZones[0]
+          ? {
+              x: Math.round((this.rules.data.approvedBuildZones[0].min.x + this.rules.data.approvedBuildZones[0].max.x) / 2),
+              y: this.position.y,
+              z: Math.round((this.rules.data.approvedBuildZones[0].min.z + this.rules.data.approvedBuildZones[0].max.z) / 2),
+            }
+          : null;
+      if (targetSpot) {
+        await this.travelTo({ x: targetSpot.x, y: targetSpot.y, z: targetSpot.z, stopRadius: 2.2, sprint: true, maxDurationMs: 14000 });
+      }
+    }
+
+    const fx = Math.floor(this.position.x);
+    const fy = Math.floor(this.position.y - 1.62);
+    const fz = Math.floor(this.position.z);
+    for (const off of [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }, { x: 1, z: 1 }]) {
+      try {
+        const placed = await this.placeBlock({ x: fx + off.x, y: fy - 1, z: fz + off.z, face: 'up', slot: tableItem.slot });
+        if (placed.placed) {
+          this.rules?.addCraftingTable({
+            name: 'SteveCraftedTable',
+            x: placed.placedAt.x,
+            y: placed.placedAt.y,
+            z: placed.placedAt.z,
+            dimension: this.dimension,
+          });
+          const opened = await this.openContainerAt(placed.placedAt.x, placed.placedAt.y, placed.placedAt.z, 1500);
+          if (opened && opened.window_type === 'workbench') {
+            return { opened: true, source: 'crafted_and_placed', pos: placed.placedAt };
+          }
+        }
+      } catch { /* respect Protected Zones */ }
+    }
+
+    return {
+      opened: false,
+      reason: 'Crafted a Crafting Table, but need to be inside an Approved Build Zone to place it down!',
+    };
+  }
+
+  /**
    * REAL Bedrock 1.26.70 Crafting Engine (`item_stack_request`: `craft_recipe` + `consume` + `place`)!
    * Supports BOTH 2x2 inventory crafting (planks, crafting_table, stick, torch) anywhere
    * AND 3x3 crafting table crafting (tools, sword, shield, armor, furnace, chest, bed, door, bread, etc.)!
    */
   async craftItem(targetQuery, times = 1) {
     this.ensureSpawned();
+    if (Date.now() < this.craftDisabledUntil) {
+      return {
+        crafted: false,
+        reason: 'Crafting temporarily paused after a Realm protocol mismatch — staying online safely!',
+      };
+    }
     const q = String(targetQuery || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
     if (!q) return { crafted: false, reason: 'Specify an item to craft (e.g. planks, stick, crafting_table, stone_pickaxe, furnace, chest, shield, torch).' };
 
@@ -2829,37 +2959,17 @@ export class BedrockRealmBot {
       return { crafted: false, reason: 'Inventory is full — stash items in a chest before crafting!' };
     }
 
-    // If recipe requires a 3x3 Crafting Table, open an adjacent table (or place one safely in Approved Build Zone!)
+    // If recipe requires a 3x3 Crafting Table, search within 20 blocks — and if none exists, CRAFT & PLACE ONE!
     let openedWorkbench = false;
     if (!chosen.recipe.fits2x2) {
-      const existingTable = await this.findAdjacentCraftingTable(this.position);
-      if (existingTable) {
+      const wb = await this.findOrMakeCraftingTable(20);
+      if (wb.opened) {
         openedWorkbench = true;
       } else {
-        const tableItem = await this.ensureHotbarHasMatchingItem(/:crafting_table$/);
-        if (tableItem.found) {
-          const fx = Math.floor(this.position.x);
-          const fy = Math.floor(this.position.y - 1.62);
-          const fz = Math.floor(this.position.z);
-          for (const off of [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]) {
-            try {
-              const placed = await this.placeBlock({ x: fx + off.x, y: fy - 1, z: fz + off.z, face: 'up', slot: tableItem.slot });
-              if (placed.placed) {
-                const opened = await this.openContainerAt(placed.placedAt.x, placed.placedAt.y, placed.placedAt.z, 1500);
-                if (opened && opened.window_type === 'workbench') {
-                  openedWorkbench = true;
-                  break;
-                }
-              }
-            } catch { /* respect Protected Zones */ }
-          }
-        }
-      }
-      if (!openedWorkbench) {
         return {
           crafted: false,
           needsCraftingTable: true,
-          reason: `Crafting "${chosen.outName.replace('minecraft:', '')}" requires a 3x3 Crafting Table nearby (stand right next to a crafting table and try again!).`,
+          reason: wb.reason || `Could not find or make a Crafting Table within 20 blocks to craft "${chosen.outName.replace('minecraft:', '')}".`,
         };
       }
     }
@@ -2869,12 +2979,16 @@ export class BedrockRealmBot {
       this.nextStackRequestId -= 2;
       const outTotal = Math.min(64, chosen.recipe.outputCount * craftTimes);
 
+      // Bedrock 1.26.70 ItemStackRequestActionType legacy IDs:
+      // 1=place, 2=swap, 5=consume, 12=craft_recipe, 13=craft_recipe_auto
+      // Use craft_recipe_auto (legacy_type_id: 13) so BDS consumes directly from hotbar_and_inventory!
       const actions = [
         {
-          type_id: 'craft_recipe',
-          legacy_type_id: 10,
+          type_id: 'craft_recipe_auto',
+          legacy_type_id: 13,
           recipe_network_id: chosen.recipe.networkId,
           times_crafted: craftTimes,
+          ingredients: [],
         },
         ...chosenPlan.map((c) => ({
           type_id: 'consume',
@@ -2920,6 +3034,10 @@ export class BedrockRealmBot {
 
       const resp = await respPromise;
       this.log(`craftItem(${chosen.outName} x${outTotal}, netId=${chosen.recipe.networkId}) -> status=${resp?.status ?? 'timeout'}`);
+      if (!resp || this.state !== 'spawned') {
+        this.craftDisabledUntil = Date.now() + 10 * 60 * 1000;
+        this.log('Circuit-breaker tripped on craftItem (10 min cooldown) so Steve never disconnects in a loop!');
+      }
       if (resp && resp.status === 'ok') {
         await new Promise((r) => setTimeout(r, 150));
         return {
@@ -2936,7 +3054,7 @@ export class BedrockRealmBot {
         reason: `Realm returned status=${resp?.status ?? 'timeout'} crafting ${chosen.outName.replace('minecraft:', '')}.`,
       };
     } finally {
-      if (openedWorkbench) await this.closeOpenContainer();
+      if (openedWorkbench && this.state === 'spawned') await this.closeOpenContainer();
     }
   }
 

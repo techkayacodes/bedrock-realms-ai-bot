@@ -35,6 +35,7 @@ export const DEFAULT_WORLD_RULES = {
   approvedBuildZones: [],
   storageChests: [],
   supplyChests: [],
+  craftingTables: [],
   steveBase: null,
 };
 
@@ -71,6 +72,9 @@ export class WorldRules {
             : [],
           supplyChests: Array.isArray(parsed.supplyChests)
             ? parsed.supplyChests
+            : [],
+          craftingTables: Array.isArray(parsed.craftingTables)
+            ? parsed.craftingTables
             : [],
           steveBase: parsed.steveBase && typeof parsed.steveBase === 'object'
             ? parsed.steveBase
@@ -257,6 +261,38 @@ export class WorldRules {
       if (d <= maxDistance && d < bestDist) {
         bestDist = d;
         best = { ...c, distance: Number(d.toFixed(1)) };
+      }
+    }
+    return best;
+  }
+
+  addCraftingTable({ name = 'CraftingTable', x, y, z, dimension = 'overworld' }) {
+    const table = {
+      name: String(name || 'CraftingTable'),
+      x: Math.floor(x),
+      y: Math.floor(y),
+      z: Math.floor(z),
+      dimension: String(dimension || 'overworld'),
+    };
+    if (!Array.isArray(this.data.craftingTables)) this.data.craftingTables = [];
+    this.data.craftingTables = this.data.craftingTables.filter(
+      (t) => !(t.x === table.x && t.y === table.y && t.z === table.z)
+    );
+    this.data.craftingTables.push(table);
+    this.save();
+    return table;
+  }
+
+  getNearestCraftingTable(pos, maxDistance = 20) {
+    const list = Array.isArray(this.data.craftingTables) ? this.data.craftingTables : [];
+    if (!list.length || !pos) return null;
+    let best = null;
+    let bestDist = Infinity;
+    for (const t of list) {
+      const d = Math.hypot((pos.x ?? 0) - t.x, (pos.y ?? 0) - t.y, (pos.z ?? 0) - t.z);
+      if (d <= maxDistance && d < bestDist) {
+        bestDist = d;
+        best = { ...t, distance: Number(d.toFixed(1)) };
       }
     }
     return best;

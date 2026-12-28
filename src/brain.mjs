@@ -88,7 +88,8 @@ AVAILABLE REAL ACTIONS (pick the exact action whenever a player asks you to DO s
 - "follow_player": Follow a SPECIFIC player! Set "targetPlayer" to the exact gamertag named in their message (e.g. "Player2" or "Player1"), or the speaker's name if they said "follow me".
 - "walk_to_player": Walk over to a specific player (set "targetPlayer").
 - "guard_player": Bodyguard a specific player with sword out (set "targetPlayer").
-- "build_mybase": Start/resume building Steve's own 7x7 survival cabin (set "here": true if they said "build here/right here").
+- "build_mybase": Start/resume building Steve's own furnished 9x9 survival base (set "here": true if they said "build here/right here").
+- "expand_base": EXPAND or UPGRADE Steve's base with a brand new wing/annex (storage_module, blacksmith_workshop, watchtower_keep, enchanting_room, campfire_lounge, animal_pen, cozy_cabin, nether_portal)! Use this whenever someone says "expand your base", "upgrade your base", "build more", or "add onto your base"! Optional "blueprint" to pick a specific wing.
 - "build_blueprint": Start/resume building a specific blueprint (set "blueprint" from blueprintCatalog, and "here": true if they said "here").
 - "place_blocks_now": Immediately place 1-4 blocks right in front of you (only inside Approved Build Zones).
 - "open_and_restock_chest": Walk to a chest (nearest saved chest OR auto-detect chest beside speaker if "scanNearby": true), OPEN it, and TAKE building blocks/wood/food/tools (optional "itemFilter", e.g. "cobblestone", "wood", "sword", "food").
@@ -109,7 +110,7 @@ ${MINECRAFT_BEDROCK_SURVIVAL_GUIDE}
 OUTPUT FORMAT (strict JSON only, no markdown):
 {
   "say": "short ASCII gamer reply (empty string to stay chill on idle ticks)",
-  "action": "none" | "follow_player" | "walk_to_player" | "guard_player" | "build_mybase" | "build_blueprint" | "place_blocks_now" | "open_and_restock_chest" | "open_and_store_chest" | "collect_items" | "harvest_wild" | "craft_item" | "equip_armor_and_shield" | "use_item" | "retreat_and_heal" | "eat_food" | "equip_item" | "set_mode" | "stop_follow" | "look_at_player" | "jump" | "wave" | "crouch_dance" | "spin_jump",
+  "action": "none" | "follow_player" | "walk_to_player" | "guard_player" | "build_mybase" | "expand_base" | "build_blueprint" | "place_blocks_now" | "open_and_restock_chest" | "open_and_store_chest" | "collect_items" | "harvest_wild" | "craft_item" | "equip_armor_and_shield" | "use_item" | "retreat_and_heal" | "eat_food" | "equip_item" | "set_mode" | "stop_follow" | "look_at_player" | "jump" | "wave" | "crouch_dance" | "spin_jump",
   "targetPlayer": "optional exact player gamertag from nearbyPlayers/chat",
   "mode": "optional mode when action=set_mode",
   "blueprint": "optional blueprint id when action=build_blueprint",
@@ -1286,6 +1287,16 @@ export class SteveBrain {
             });
             this.memory.addJournalEntry(`Placed my own storage chest in the NE corner of my base at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z})!`, 'build');
             this.say(`placed my own storage chest in the corner of my base at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z})!!`, { allowDuplicate: true });
+          } else if (pick.tag === 'crafting_table') {
+            this.rules.addCraftingTable({
+              name: 'SteveBaseTable',
+              x: res.placedAt.x,
+              y: res.placedAt.y,
+              z: res.placedAt.z,
+              dimension: this.bot.dimension,
+            });
+            this.memory.addJournalEntry(`Placed my own Crafting Table in my base at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z})!`, 'build');
+            this.say(`just placed a crafting table in its corner of my base at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z})!`, { allowDuplicate: true });
           } else if (pick.isFurniture) {
             this.memory.addJournalEntry(`Furnished my base corner with a ${pick.tag} at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z})!`, 'build');
             this.say(`just placed a ${pick.tag.replace('_', ' ')} in its dedicated corner of my base!`, { allowDuplicate: true });
@@ -1313,6 +1324,80 @@ export class SteveBrain {
       this.currentObjective = null;
     }
     return { attempted: placedInBurst, placed: placedRealCount, cursor: curBase.cursor, total: bp.blocks.length };
+  }
+
+  /**
+   * Expand Steve's base with a brand new modular wing inside the Approved Build Zone!
+   * Rotates naturally through creative survival wings (storage_module, blacksmith_workshop,
+   * watchtower_keep, enchanting_room, campfire_lounge, animal_pen, cozy_cabin, nether_portal)
+   * positioned cleanly adjacent to his existing base so they form a real compound!
+   */
+  startNextBaseExpansion({ preferredWing = null, senderFeet = null } = {}) {
+    const zones = this.rules.data.approvedBuildZones;
+    if (!zones.length) {
+      throw new Error('No Approved Build Zone set yet! Walk me to open plains and type !buildzone first.');
+    }
+    const zone = zones[0];
+    const base = this.ensureOwnBaseSite();
+    const expansionOrder = [
+      'storage_module',
+      'blacksmith_workshop',
+      'watchtower_keep',
+      'campfire_lounge',
+      'enchanting_room',
+      'animal_pen',
+      'cozy_cabin',
+      'nether_portal',
+    ];
+    const doneList = Array.isArray(base?.expansionsBuilt) ? base.expansionsBuilt : [];
+    let wingId = preferredWing && BLUEPRINTS[preferredWing] ? preferredWing : null;
+    if (!wingId) {
+      wingId = expansionOrder.find((id) => !doneList.includes(id)) || expansionOrder[doneList.length % expansionOrder.length];
+    }
+    const bp = BLUEPRINTS[wingId] || BLUEPRINTS.storage_module;
+    const bw = bp.dimensions?.width || 7;
+    const bd = bp.dimensions?.depth || 7;
+
+    // Pick a clean non-overlapping spot adjacent to Steve's base inside the Approved Build Zone!
+    let origin = null;
+    if (senderFeet && this.rules.checkApprovedBuild(senderFeet)) {
+      origin = { x: Math.floor(senderFeet.x), y: Math.floor(senderFeet.y), z: Math.floor(senderFeet.z) };
+    } else if (base?.origin) {
+      const idx = doneList.length;
+      const candidateOffsets = [
+        { dx: 10, dz: 0 },
+        { dx: 0, dz: -10 },
+        { dx: -10, dz: 0 },
+        { dx: 10, dz: -10 },
+        { dx: -10, dz: -10 },
+        { dx: 10, dz: 10 },
+      ];
+      for (let i = 0; i < candidateOffsets.length; i++) {
+        const off = candidateOffsets[(idx + i) % candidateOffsets.length];
+        const ox = Math.max(zone.min.x + 1, Math.min(zone.max.x - bw - 1, base.origin.x + off.dx));
+        const oz = Math.max(zone.min.z + 1, Math.min(zone.max.z - bd - 1, base.origin.z + off.dz));
+        const cand = { x: ox, y: base.origin.y, z: oz };
+        if (!this.rules.checkProtected(cand) && this.rules.checkApprovedBuild(cand)) {
+          origin = cand;
+          break;
+        }
+      }
+    }
+    if (!origin) {
+      origin = {
+        x: Math.round((zone.min.x + zone.max.x) / 2),
+        y: Math.floor(this.bot.position.y - 1.62),
+        z: Math.round((zone.min.z + zone.max.z) / 2),
+      };
+    }
+
+    const updatedDone = [...doneList, wingId];
+    this.rules.setSteveBase({ ...base, expansionsBuilt: updatedDone, activeExpansion: wingId });
+    this.setBlueprint(wingId, { announce: false, origin });
+    this.mode = 'build';
+    this.memory.addJournalEntry(`Started base expansion #${updatedDone.length}: ${bp.name} (${wingId}) at (${origin.x},${origin.y},${origin.z})!`, 'build');
+    this.memory.save(this.rules.getSummary());
+    return { wingId, bp, origin, expansionNumber: updatedDone.length };
   }
 
   /**
@@ -1805,6 +1890,9 @@ export class SteveBrain {
         } else {
           this.say(res.reason || 'couldnt find matching mats in the supply chest!', { allowDuplicate: true });
         }
+      } else if (cmd === 'expand' || cmd === 'upgradebase') {
+        const exp = this.startNextBaseExpansion({ preferredWing: arg1 || null, senderFeet: arg1 === 'here' ? { x: Math.floor(refPos.x), y: Math.floor(refPos.y - 1.62), z: Math.floor(refPos.z) } : null });
+        this.say(`expanding my compound with "${exp.wingId}" (${exp.bp.blocks.length} blocks) at (${exp.origin.x},${exp.origin.y},${exp.origin.z})! lets build!`, { allowDuplicate: true });
       } else if (cmd === 'mybase' || cmd === 'buildbase' || cmd === 'ownbase') {
         if (arg1 === 'status') {
           const b = this.rules.getSteveBase();
@@ -2134,9 +2222,9 @@ export class SteveBrain {
       this.memory.recordPlan(plan, this.rules.getSummary());
       this.log(`Strategist (${usedModel}) [${triggerReason}] -> objective=${plan.objective} craft=${plan.craftNow || '-'} | "${plan.planTitle || ''}" | ${plan.reason || ''}`);
 
-      // Auto-equip any better armor/shield Steve picked up, and execute any Strategist craftNow suggestion!
+      // Auto-equip any better armor Steve picked up (skip auto-crafting on startup_briefing so Steve settles in cleanly!)
       this.bot.equipArmor().catch(() => {});
-      if (plan.craftNow) {
+      if (plan.craftNow && triggerReason !== 'startup_briefing') {
         const craftRes = await this.bot.craftItem(plan.craftNow, 1).catch(() => null);
         if (craftRes?.crafted) {
           this.memory.addJournalEntry(`Strategist auto-crafted ${craftRes.count}x ${craftRes.item}!`, 'craft');
@@ -2521,6 +2609,22 @@ CRITICAL:
           this.followTarget = targetPlayer;
           this.setMode('guard', { announce: false, targetPlayer });
           this.lastActionReport = `Guarding ${targetPlayer} with sword`;
+          break;
+        }
+        case 'expand_base': {
+          if (decision.say) this.say(decision.say, { allowDuplicate });
+          try {
+            const exp = this.startNextBaseExpansion({
+              preferredWing: decision.blueprint || null,
+              senderFeet: decision.here ? senderFeet : null,
+            });
+            this.lastActionReport = `Started base expansion "${exp.wingId}" at (${exp.origin.x},${exp.origin.y},${exp.origin.z})`;
+            this.say(`bet!! expanding my compound with ${exp.wingId} (${exp.bp.blocks.length} blocks) at (${exp.origin.x},${exp.origin.y},${exp.origin.z})!`, { allowDuplicate: true });
+            await this.doBuildStep(targetPlayer);
+          } catch (err) {
+            this.lastActionReport = `Expand base blocked: ${err?.message || err}`;
+            this.say(`cant expand there (${err?.message?.slice(0, 95)})!`, { allowDuplicate: true });
+          }
           break;
         }
         case 'build_mybase': {
