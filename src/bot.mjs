@@ -2979,16 +2979,34 @@ export class BedrockRealmBot {
       this.nextStackRequestId -= 2;
       const outTotal = Math.min(64, chosen.recipe.outputCount * craftTimes);
 
+      // Build RecipeIngredient2[] descriptors from the exact items being consumed!
+      const autoIngredients = [];
+      for (const c of chosenPlan) {
+        const raw = this.inventorySlots[c.slot];
+        const itemName = raw ? this.resolveItemName(raw.network_id) : null;
+        if (!itemName) continue;
+        const existing = autoIngredients.find((a) => a.name === itemName);
+        if (existing) existing.count += c.count;
+        else {
+          autoIngredients.push({
+            type: 'name',
+            legacy_type: 1,
+            name: itemName,
+            metadata: 0,
+            count: c.count,
+          });
+        }
+      }
+
       // Bedrock 1.26.70 ItemStackRequestActionType legacy IDs:
       // 1=place, 2=swap, 5=consume, 12=craft_recipe, 13=craft_recipe_auto
-      // Use craft_recipe_auto (legacy_type_id: 13) so BDS consumes directly from hotbar_and_inventory!
       const actions = [
         {
           type_id: 'craft_recipe_auto',
           legacy_type_id: 13,
           recipe_network_id: chosen.recipe.networkId,
           times_crafted: craftTimes,
-          ingredients: [],
+          ingredients: autoIngredients,
         },
         ...chosenPlan.map((c) => ({
           type_id: 'consume',

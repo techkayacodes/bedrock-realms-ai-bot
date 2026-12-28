@@ -88,8 +88,8 @@ AVAILABLE REAL ACTIONS (pick the exact action whenever a player asks you to DO s
 - "follow_player": Follow a SPECIFIC player! Set "targetPlayer" to the exact gamertag named in their message (e.g. "Player2" or "Player1"), or the speaker's name if they said "follow me".
 - "walk_to_player": Walk over to a specific player (set "targetPlayer").
 - "guard_player": Bodyguard a specific player with sword out (set "targetPlayer").
-- "build_mybase": Start/resume building Steve's own furnished 9x9 survival base (set "here": true if they said "build here/right here").
-- "expand_base": EXPAND or UPGRADE Steve's base with a brand new wing/annex (storage_module, blacksmith_workshop, watchtower_keep, enchanting_room, campfire_lounge, animal_pen, cozy_cabin, nether_portal)! Use this whenever someone says "expand your base", "upgrade your base", "build more", or "add onto your base"! Optional "blueprint" to pick a specific wing.
+- "build_mybase": Start/resume building Steve's own furnished 9x9 survival base (FULL solid wooden floor, 3-wide paved walkway to the front door, real wooden door, 4 interior corner bays for crafting/furnaces/chests/bed, windows, and roof!). Set "here": true if they said "build here/right here".
+- "expand_base": EXPAND or UPGRADE Steve's base with a brand new wing/annex (cozy_cabin with full floor+door+walkway, starter_shelter, blacksmith_workshop, storage_module, watchtower_keep, enchanting_room, campfire_lounge, animal_pen, nether_portal)! Use this whenever someone says "expand your base", "upgrade your base", "add a floor and door", or "add onto your base"! Set "blueprint" to "cozy_cabin" or "steve_base" if they want a full room with floor + door + walkway!
 - "build_blueprint": Start/resume building a specific blueprint (set "blueprint" from blueprintCatalog, and "here": true if they said "here").
 - "place_blocks_now": Immediately place 1-4 blocks right in front of you (only inside Approved Build Zones).
 - "open_and_restock_chest": Walk to a chest (nearest saved chest OR auto-detect chest beside speaker if "scanNearby": true), OPEN it, and TAKE building blocks/wood/food/tools (optional "itemFilter", e.g. "cobblestone", "wood", "sword", "food").
@@ -201,6 +201,9 @@ export class SteveBrain {
     this.conversationHistory = [];
     this.roamAnchor = null;
     this.buildCursor = 0;
+    this.buildStepRetries = 0;
+    this.baseStepRetries = 0;
+    this.lastAutoCraftTryAt = {};
   }
 
   getProviderConfig() {
@@ -1090,11 +1093,24 @@ export class SteveBrain {
     };
 
     if (furnitureMap[tag]) {
-      const found = await this.bot.ensureHotbarHasMatchingItem(furnitureMap[tag]);
+      let found = await this.bot.ensureHotbarHasMatchingItem(furnitureMap[tag]);
+      // Auto-craft essential doors & base stations on the spot if Steve has planks/cobble!
+      if (!found.found && ['door', 'crafting_table', 'furnace', 'chest', 'light'].includes(tag)) {
+        const lastTry = this.lastAutoCraftTryAt[tag] || 0;
+        if (Date.now() - lastTry > 45000) {
+          this.lastAutoCraftTryAt[tag] = Date.now();
+          const craftQuery = tag === 'light' ? 'torch' : tag === 'door' ? 'door' : tag;
+          const crafted = await this.bot.craftItem(craftQuery, 1).catch(() => null);
+          if (crafted?.crafted) {
+            this.memory.addJournalEntry(`Auto-crafted ${crafted.count}x ${crafted.item} while building!`, 'craft');
+            found = await this.bot.ensureHotbarHasMatchingItem(furnitureMap[tag]);
+          }
+        }
+      }
       if (found.found) {
         return { slot: found.slot, isFurniture: true, tag };
       }
-      // Never fill a dedicated bed/furnace/chest/crafting/window space with stone or dirt!
+      // Never fill a dedicated bed/furnace/chest/crafting/door/window space with stone or dirt!
       if (step?.optional) {
         return { skipOptional: true, tag };
       }
@@ -1128,6 +1144,105 @@ export class SteveBrain {
     if (dirt.found) return { slot: dirt.slot, isFurniture: false, tag };
 
     return { missing: true, tag };
+  }
+
+  /**
+   * Smart precision block-placement helper used by BOTH doOwnBaseStep and doBuildStep:
+   * - Walks cleanly around walls using travelTo() with jump-detours until genuinely within reach (<= 3.8b)
+   *   and OUTSIDE the target block's hitbox (>= 1.35b) so Bedrock never rejects floor/wall placements!
+   * - Never skips a block just because Steve was out of reach on the first attempt (retries cleanly!).
+   * - For dy === 0 floor/walkway blocks, fills 1-block grass dips automatically so the floor is 100% solid!
+   */
+  async placeBlueprintBlockPrecisely({ origin, bp, step, pick, retryCounterName = 'buildStepRetries' }) {
+    const targetX = origin.x + step.dx;
+    const targetY = origin.y + step.dy;
+    const targetZ = origin.z + step.dz;
+    const refBlockPos = { x: targetX, y: targetY - 1, z: targetZ };
+
+    const getDist = () => Math.hypot(this.bot.position.x - (targetX + 0.5), this.bot.position.z - (targetZ + 0.5));
+    const cx = origin.x + (bp.dimensions?.width || 7) / 2;
+    const cz = origin.z + (bp.dimensions?.depth || 7) / 2;
+    let outX = targetX + 0.5 - cx;
+    let outZ = targetZ + 0.5 - cz;
+    if (Math.hypot(outX, outZ) < 0.25) { outX = 0; outZ = 1; }
+    const mag = Math.hypot(outX, outZ) || 1;
+    const standDist = step.dy === 0 ? 2.1 : 2.3;
+    const standX = targetX + 0.5 + (outX / mag) * standDist;
+    const standZ = targetZ + 0.5 + (outZ / mag) * standDist;
+
+    let dist = getDist();
+    if (dist > 3.7 || dist < 1.3) {
+      await this.bot.travelTo({ x: standX, y: targetY + 1, z: standZ, stopRadius: 1.2, sprint: false, maxDurationMs: 5200 });
+      dist = getDist();
+    }
+
+    // If STILL too far (> 4.3 blocks, e.g. walking around a corner wall), don't skip the block yet!
+    if (dist > 4.35) {
+      this[retryCounterName] = (this[retryCounterName] || 0) + 1;
+      if (this[retryCounterName] < 3) {
+        return { deferred: true, placed: false, placedAt: { x: targetX, y: targetY, z: targetZ }, dist };
+      }
+    }
+
+    // Attempt 1: standard placement against block underneath (face: 'up')
+    let res = await this.bot.placeBlock({
+      x: refBlockPos.x,
+      y: refBlockPos.y,
+      z: refBlockPos.z,
+      face: 'up',
+      slot: pick.slot,
+    });
+
+    // Attempt 2: for dy === 0 floor/walkway over a 1-block grass dip, fill the sub-block first then place floor on top!
+    if (!res.placed && step.dy === 0) {
+      try {
+        const sub = await this.bot.placeBlock({
+          x: refBlockPos.x,
+          y: refBlockPos.y - 1,
+          z: refBlockPos.z,
+          face: 'up',
+          slot: pick.slot,
+        });
+        if (sub.placed) {
+          res = await this.bot.placeBlock({
+            x: refBlockPos.x,
+            y: refBlockPos.y,
+            z: refBlockPos.z,
+            face: 'up',
+            slot: pick.slot,
+          });
+        }
+      } catch { /* respect rules */ }
+    }
+
+    // Attempt 3: if still not placed (e.g. slight hitbox overlap or bad angle), sidestep 1.8 blocks and retry once!
+    if (!res.placed && this[retryCounterName] < 2) {
+      const altX = targetX + 0.5 + (-outZ / mag) * 2.0;
+      const altZ = targetZ + 0.5 + (outX / mag) * 2.0;
+      await this.bot.walkTo({ x: altX, z: altZ, stopRadius: 1.0, maxDurationMs: 2200 });
+      try {
+        res = await this.bot.placeBlock({
+          x: refBlockPos.x,
+          y: refBlockPos.y,
+          z: refBlockPos.z,
+          face: 'up',
+          slot: pick.slot,
+        });
+      } catch { /* respect rules */ }
+    }
+
+    if (res.placed) {
+      this[retryCounterName] = 0;
+      return { deferred: false, ...res };
+    }
+
+    // Allow 1 deferred retry on the next tick before advancing cursor (so floor/walls stay solid!)
+    this[retryCounterName] = (this[retryCounterName] || 0) + 1;
+    if (this[retryCounterName] < 2) {
+      return { deferred: true, ...res };
+    }
+    this[retryCounterName] = 0;
+    return { deferred: false, ...res };
   }
 
   /**
@@ -1237,38 +1352,17 @@ export class SteveBrain {
       }
       if (pick.missing) break;
 
-      const refBlockPos = { x: curBase.origin.x + step.dx, y: curBase.origin.y - 1 + step.dy, z: curBase.origin.z + step.dz };
-      const dist = Math.hypot(this.bot.position.x - (refBlockPos.x + 0.5), this.bot.position.z - (refBlockPos.z + 0.5));
-      if (dist > 3.8 || dist < 1.35) {
-        // Stand cleanly outside the block's hitbox (~2.2 blocks away) so Bedrock never rejects for player collision!
-        const cx = curBase.origin.x + (bp.dimensions?.width || 7) / 2;
-        const cz = curBase.origin.z + (bp.dimensions?.depth || 7) / 2;
-        const outX = refBlockPos.x + 0.5 - cx || 1;
-        const outZ = refBlockPos.z + 0.5 - cz || 1;
-        const mag = Math.hypot(outX, outZ) || 1;
-        const standX = refBlockPos.x + 0.5 + (outX / mag) * 2.2;
-        const standZ = refBlockPos.z + 0.5 + (outZ / mag) * 2.2;
-        await this.bot.walkTo({ x: standX, z: standZ, stopRadius: 1.2, maxDurationMs: 2800 });
-      }
-
       try {
-        let res = await this.bot.placeBlock({
-          x: refBlockPos.x,
-          y: refBlockPos.y,
-          z: refBlockPos.z,
-          face: 'up',
-          slot: pick.slot,
+        const res = await this.placeBlueprintBlockPrecisely({
+          origin: curBase.origin,
+          bp,
+          step,
+          pick,
+          retryCounterName: 'baseStepRetries',
         });
-        if (!res.placed && step.dy === 0) {
-          try {
-            res = await this.bot.placeBlock({
-              x: refBlockPos.x,
-              y: refBlockPos.y - 1,
-              z: refBlockPos.z,
-              face: 'up',
-              slot: pick.slot,
-            });
-          } catch { /* respect rules */ }
+        if (res.deferred) {
+          this.log(`SteveBase [${curBase.cursor + 1}/${bp.blocks.length}] repositioning closer for solid placement (${pick.tag})...`);
+          break;
         }
         const nextCursor = curBase.cursor + 1;
         curBase = this.rules.setSteveBase({ ...curBase, cursor: nextCursor, completed: nextCursor >= bp.blocks.length });
@@ -1340,13 +1434,13 @@ export class SteveBrain {
     const zone = zones[0];
     const base = this.ensureOwnBaseSite();
     const expansionOrder = [
-      'storage_module',
+      'cozy_cabin',
       'blacksmith_workshop',
+      'storage_module',
       'watchtower_keep',
       'campfire_lounge',
       'enchanting_room',
       'animal_pen',
-      'cozy_cabin',
       'nether_portal',
     ];
     const doneList = Array.isArray(base?.expansionsBuilt) ? base.expansionsBuilt : [];
@@ -1393,6 +1487,7 @@ export class SteveBrain {
 
     const updatedDone = [...doneList, wingId];
     this.rules.setSteveBase({ ...base, expansionsBuilt: updatedDone, activeExpansion: wingId });
+    this.buildStepRetries = 0;
     this.setBlueprint(wingId, { announce: false, origin });
     this.mode = 'build';
     this.memory.addJournalEntry(`Started base expansion #${updatedDone.length}: ${bp.name} (${wingId}) at (${origin.x},${origin.y},${origin.z})!`, 'build');
@@ -1672,45 +1767,31 @@ export class SteveBrain {
         return;
       }
 
-      const refBlockPos = { x: origin.x + step.dx, y: origin.y - 1 + step.dy, z: origin.z + step.dz };
-      const dist = Math.hypot(this.bot.position.x - (refBlockPos.x + 0.5), this.bot.position.z - (refBlockPos.z + 0.5));
-      if (dist > 3.8 || dist < 1.35) {
-        const cx = origin.x + (bp.dimensions?.width || 7) / 2;
-        const cz = origin.z + (bp.dimensions?.depth || 5) / 2;
-        const outX = refBlockPos.x + 0.5 - cx || 1;
-        const outZ = refBlockPos.z + 0.5 - cz || 1;
-        const mag = Math.hypot(outX, outZ) || 1;
-        await this.bot.walkTo({
-          x: refBlockPos.x + 0.5 + (outX / mag) * 2.2,
-          z: refBlockPos.z + 0.5 + (outZ / mag) * 2.2,
-          stopRadius: 1.2,
-          maxDurationMs: 2800,
-        });
-      }
       try {
-        let res = await this.bot.placeBlock({
-          x: refBlockPos.x,
-          y: refBlockPos.y,
-          z: refBlockPos.z,
-          face: 'up',
-          slot: pick.slot,
+        const res = await this.placeBlueprintBlockPrecisely({
+          origin,
+          bp,
+          step,
+          pick,
+          retryCounterName: 'buildStepRetries',
         });
-        if (!res.placed && step.dy === 0) {
-          try {
-            res = await this.bot.placeBlock({
-              x: refBlockPos.x,
-              y: refBlockPos.y - 1,
-              z: refBlockPos.z,
-              face: 'up',
-              slot: pick.slot,
-            });
-          } catch { /* respect rules */ }
+        if (res.deferred) {
+          this.log(`Blueprint ${bp.id} [${this.buildCursor + 1}/${bp.blocks.length}] repositioning closer for solid placement (${pick.tag})...`);
+          break;
         }
         if (res.placed) {
           this.memory.bumpStat('blocksPlaced', 1);
           if (pick.tag === 'chest') {
             this.rules.addStorageChest({
               name: `${bp.id}_Chest`,
+              x: res.placedAt.x,
+              y: res.placedAt.y,
+              z: res.placedAt.z,
+              dimension: this.bot.dimension,
+            });
+          } else if (pick.tag === 'crafting_table') {
+            this.rules.addCraftingTable({
+              name: `${bp.id}_Table`,
               x: res.placedAt.x,
               y: res.placedAt.y,
               z: res.placedAt.z,
@@ -1725,6 +1806,7 @@ export class SteveBrain {
       } catch (err) {
         this.lastActionReport = `Build step skipped: ${err?.message || err}`;
         this.log(this.lastActionReport);
+        this.buildStepRetries = 0;
         this.buildCursor += 1;
       }
     }
@@ -2566,6 +2648,7 @@ CRITICAL:
       'retreat_and_heal',
       'eat_food',
       'build_mybase',
+      'expand_base',
       'build_blueprint',
       'place_blocks_now',
     ]);
@@ -2612,14 +2695,16 @@ CRITICAL:
           break;
         }
         case 'expand_base': {
-          if (decision.say) this.say(decision.say, { allowDuplicate });
           try {
             const exp = this.startNextBaseExpansion({
               preferredWing: decision.blueprint || null,
               senderFeet: decision.here ? senderFeet : null,
             });
             this.lastActionReport = `Started base expansion "${exp.wingId}" at (${exp.origin.x},${exp.origin.y},${exp.origin.z})`;
-            this.say(`bet!! expanding my compound with ${exp.wingId} (${exp.bp.blocks.length} blocks) at (${exp.origin.x},${exp.origin.y},${exp.origin.z})!`, { allowDuplicate: true });
+            this.say(
+              decision.say || `bet! expanding my base with ${exp.wingId} (${exp.bp.blocks.length} blocks) at (${exp.origin.x},${exp.origin.y},${exp.origin.z})!`,
+              { allowDuplicate: true }
+            );
             await this.doBuildStep(targetPlayer);
           } catch (err) {
             this.lastActionReport = `Expand base blocked: ${err?.message || err}`;
