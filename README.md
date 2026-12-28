@@ -14,14 +14,21 @@ flowchart LR
     R <-->|"bedrock-protocol + Xbox Live OAuth"| B["BedrockRealmBot (src/bot.mjs)"]
     B <-->|"Protected Zones & Wild-Wood Buffer"| S["WorldRules (src/rules.mjs)"]
     B <-->|"10 Modes, 10 Blueprints, 8 Quests, Quips"| AI["Autonomous Gamer Brain (src/brain.mjs)"]
-    AI <-->|"Gemini 3.5 Flash-Lite or Ollama"| LLM["Gemini API / Local Ollama"]
-    MCP["Antigravity / Claude MCP Client"] -.->|"Option A: Local Stdio MCP - 36 tools"| B
+    AI <-->|"Hybrid: Gemini Flash-Lite + Claude Sonnet / OpenAI"| LLM["Gemini / Claude / OpenAI / Ollama"]
+    AI <-->|"Obsidian Markdown Vault & Danger-Zones"| MEM["Second Brain (memory/*.md)"]
+    MCP["Antigravity / Claude MCP Client"] -.->|"Option A: Local Stdio MCP - 38 tools"| B
     CLOUD["Oracle Cloud Always Free VM + Docker + Tailscale"] -.->|"Option B: 24/7 Cloud Daemon"| B
 ```
 
 ---
 
-## Features (v3.4.0)
+## Features (v4.0.0 — Hybrid Brain + Obsidian Second Brain!)
+
+### Hybrid 2-Tier AI Brain & Obsidian Second Brain (`memory/*.md`)
+* **Tier 1 (Fast Gamer Banter):** Uses free **Gemini Flash-Lite** for instant chat replies & quips — with seamless failover to **Claude Haiku (`claude-haiku-5-5`)** or **OpenAI (`gpt-5-nano`)** if free tier ever hiccups.
+* **Tier 2 (Deep Strategist):** Runs **Claude Sonnet (`claude-sonnet-5-5` / `claude-sonnet-5-6`)** or **OpenAI (`gpt-5-mini`)** every ~3 minutes (with Anthropic prompt caching, paused completely at \$0 when nobody is online!) + on death/stuck recovery to read Steve's Obsidian memory vault and pick the smartest multi-step survival objective.
+* **Obsidian Second Brain (`memory/*.md`):** Automatically writes interconnected Markdown notes with YAML frontmatter & `[[wikilinks]]` (`index.md`, `Players.md`, `<Player>.md`, `Locations.md`, `Steve-Cabin.md`, `Danger-Zones.md`, `Survival-Journal.md`, `Lessons-Learned.md`) — open the folder directly in Obsidian to view Steve's live **Graph View**!
+* **Automatic Danger-Zone / Ravine Avoidance:** Logs exact coordinates of every death into `Danger-Zones.md` and actively steers Steve away from past death pits.
 
 ### 11 Autonomous Behavior Modes
 Switch modes right inside Minecraft chat (`!mode <name>`), in plain English (*"yo switch to guard mode"*), or via MCP (`minecraft_set_mode`):
@@ -67,6 +74,9 @@ Inspired by [Brictora](https://brictora.build/build/autofarm) and classic surviv
 | :--- | :--- |
 | `!help` | Show quick command summary |
 | `!mode [name]` | Check or switch between all 11 modes |
+| `!think` / `!plan` | Trigger an immediate **Claude Sonnet / Strategist** deep thinking cycle & save to Obsidian |
+| `!memory` / `!note <text>` / `!danger` | Inspect Steve's Obsidian Second Brain, add a journal note, or view auto-avoided death zones |
+| `!respawn` | Manual respawn nudge (also runs automatically 1s after any death!) |
 | `!mybase [here\|status\|reset]` | Build Steve's own 7×7 survival base (auto-restocks mats from Homebase supply chests when low!) |
 | `!setsupply [name] [x y z]` | Register a Homebase (or anywhere) Supply Chest Steve can safely open & take resources from without breaking blocks |
 | `!restock [item]` / `!take [item]` | Immediately travel to a supply chest and withdraw cobble/wood/food/tools (or a specific item!) |
@@ -142,7 +152,7 @@ Add to `~/.gemini/config/mcp_config.json` (Antigravity) or `claude_desktop_confi
   }
 }
 ```
-Exposes **36 MCP tools** (`minecraft_connect`, `minecraft_set_mode`, `minecraft_build_own_base`, `minecraft_set_supply_chest`, `minecraft_restock_from_chest`, `minecraft_set_chest`, `minecraft_store_inventory`, `minecraft_eat`, `minecraft_quest_control`, `minecraft_emote`, `minecraft_equip_best`, `minecraft_place_block`, `minecraft_dig_block`, `minecraft_get_inventory`, `minecraft_add_protected_zone`, `minecraft_add_build_zone`, `minecraft_set_blueprint`, etc.).
+Exposes **38 MCP tools** (`minecraft_connect`, `minecraft_set_mode`, `minecraft_read_memory`, `minecraft_strategize`, `minecraft_build_own_base`, `minecraft_set_supply_chest`, `minecraft_restock_from_chest`, `minecraft_set_chest`, `minecraft_store_inventory`, `minecraft_eat`, `minecraft_quest_control`, `minecraft_emote`, `minecraft_equip_best`, `minecraft_place_block`, `minecraft_dig_block`, `minecraft_get_inventory`, `minecraft_add_protected_zone`, `minecraft_add_build_zone`, `minecraft_set_blueprint`, etc.).
 
 ---
 
