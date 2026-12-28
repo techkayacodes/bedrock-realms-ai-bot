@@ -122,6 +122,8 @@ export class SteveBrain {
     this.lastRestockAttemptAt = 0;
     this.lastHarvestAt = 0;
     this.lastActiveActionAt = Date.now();
+    this.lastHeartbeatLogAt = 0;
+    this.behaviorBusySince = 0;
     this.lastObservedPos = null;
     this.lastChestHintAt = 0;
     this.lastSupplyHintAt = 0;
@@ -296,7 +298,7 @@ export class SteveBrain {
           freeroam: `aight imma go roam around and vibe nearby`,
           collect: `loot goblin mode on — hunting drops + basic gear!`,
           build: this.rules.data.approvedBuildZones.length
-            ? `lets build! heading into ${this.rules.data.approvedBuildZones[0]} for "${bp.id}"`
+            ? `lets build! heading into ${this.rules.data.approvedBuildZones[0].name} for "${bp.id}"`
             : `ready to build "${bp.id}"! walk me to open plains and drop !buildzone first`,
           mybase: `im building my OWN survival base now!! grabbing mats & laying foundations in the plains!`,
           casual: `casual mode on — im making my own plays now lol`,
@@ -361,9 +363,26 @@ export class SteveBrain {
   }
 
   async onBehaviorTick() {
-    if (!this.enabled || this.behaviorBusy || this.bot.state !== 'spawned') return;
+    if (!this.enabled || this.bot.state !== 'spawned') return;
+    // Safety valve: if behaviorBusy was somehow stuck for > 45s, auto-reset so Steve NEVER freezes!
+    if (this.behaviorBusy) {
+      if (this.behaviorBusySince && Date.now() - this.behaviorBusySince > 45000) {
+        this.log('WARN: behaviorBusy stuck > 45s, force-resetting walkTarget & resuming!');
+        this.bot.cancelWalkTarget();
+        this.behaviorBusy = false;
+      } else {
+        return;
+      }
+    }
     this.behaviorBusy = true;
+    this.behaviorBusySince = Date.now();
     try {
+      if (Date.now() - this.lastHeartbeatLogAt > 25000) {
+        this.lastHeartbeatLogAt = Date.now();
+        const pos = this.bot.position;
+        const { hotbarBlocks, totalBlocks } = this.bot.countBuildingBlocks();
+        this.log(`Heartbeat: pos=(${pos.x.toFixed(1)},${pos.y.toFixed(1)},${pos.z.toFixed(1)}) mode=${this.mode} obj=${this.currentObjective?.mode || 'none'} blocks=${hotbarBlocks}/${totalBlocks} hp=${this.bot.health ?? '?'} food=${this.bot.hunger ?? '?'}`);
+      }
       // Auto-eat whenever hungry (< 18) OR injured and not at full hunger (needs >= 18 hunger to regen HP!)
       // Use a 60s cooldown so Steve never spams cake probes when no food is around!
       const needsFood =
@@ -483,11 +502,14 @@ export class SteveBrain {
 
     const owner = this.rules.data.ownerGamertag || 'Player1';
     if (this.bot.state === 'spawned') {
-      if (resolved === 'follow' || resolved === 'guard') {
-        this.bot.followPlayer({ player: owner, stopRadius: resolved === 'guard' ? 2.6 : 2.2 });
-        if (resolved === 'guard') this.bot.equipBest('sword');
-      } else {
-        this.bot.followPlayer({ stop: true });
+      // Only touch movement controls if we aren't mid-action inside onBehaviorTick (prevents interrupting walkTo!)
+      if (!this.behaviorBusy) {
+        if (resolved === 'follow' || resolved === 'guard') {
+          this.bot.followPlayer({ player: owner, stopRadius: resolved === 'guard' ? 2.6 : 2.2 });
+          if (resolved === 'guard') this.bot.equipBest('sword');
+        } else {
+          this.bot.followPlayer({ stop: true });
+        }
       }
       if (announce && prevMode !== resolved && Date.now() - this.lastSpokeAt > 18000) {
         const bp = BLUEPRINTS[this.activeBlueprintId];
