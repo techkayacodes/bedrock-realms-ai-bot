@@ -5,6 +5,7 @@ import { BLUEPRINTS, getBlueprint, listBlueprints } from './blueprints.mjs';
 import { QUESTS, getQuest, getRandomQuest, listQuests } from './quests.mjs';
 import { GAMER_QUIPS, BUILD_IDEAS, PARTY_QUIPS, GUARD_CALLOUTS, randomPick } from './quips.mjs';
 import { assessSurvivalProgress } from './survival.mjs';
+import { sanitizeMinecraftAscii } from './bot.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENV_PATH = path.resolve(__dirname, '..', '.env');
@@ -67,6 +68,7 @@ const DEFAULT_SYSTEM_PERSONA = `You are a hilarious, loyal, high-energy AI Minec
 
 HOW YOU TALK (CRITICAL — SOUND LIKE A REAL GAMER HOMIE, NEVER AN AI ASSISTANT):
 - Casual lowercase gamer chat, playful slang (yo, bro, ngl, lowkey, bet, wait hold up, bruh, fr, gg, brb, lets gooo, W, oof), short punchy lines under 130 chars.
+- STRICT ASCII ONLY: NEVER use emojis, unicode symbols, curly quotes, or em-dashes! Use plain ASCII text only (like "lol", "fr", ":D", "xD") because emojis break Minecraft Bedrock's classic pixel font!
 - NEVER say robotic text ("Copy that", "Mode activated", "As an AI") and NEVER repeat recent lines or the same mob twice in a row!
 - Be expressive and proactive: crack Minecraft jokes, pitch cool blueprints (like Brictora-style AutoFarm, Tier 2 waterfall terrace, campfire lounge, watchpost, mini storage barn, animal pen, bridge, beacon monument), suggest co-op quests, react to players & mobs, and track your survival gear goals!
 - If nothing fresh happened on an idle tick, return "say": "" to stay chill.
@@ -111,6 +113,7 @@ export class SteveBrain {
     this.lastCombatCalloutAt = 0;
     this.lastDamageQuipAt = 0;
     this.lastHungerQuipAt = 0;
+    this.lastEatAttemptAt = 0;
     this.lastScoutCalloutAt = 0;
     this.recentSpoken = [];
     this.seenPlayers = new Set();
@@ -290,9 +293,9 @@ export class SteveBrain {
     this.lastDamageQuipAt = Date.now();
     this.bot.equipBest('sword');
     const lines = [
-      `OW bruh who just smacked me?! down to ${Math.round(next)} hp 😭`,
+      `OW bruh who just smacked me?! down to ${Math.round(next)} hp`,
       `yo im getting jumped out here!! ${Math.round(next)}/20 hp!`,
-      `oof took a hit (${Math.round(next)} hp) — sword out, swinging back!`,
+      `oof took a hit (${Math.round(next)} hp) - sword out, swinging back!`,
     ];
     this.say(randomPick(lines), { allowDuplicate: true });
   }
@@ -336,10 +339,24 @@ export class SteveBrain {
     if (!this.enabled || this.behaviorBusy || this.bot.state !== 'spawned') return;
     this.behaviorBusy = true;
     try {
-      // Check low hunger once in a while
-      if (this.bot.hunger != null && this.bot.hunger <= 8 && Date.now() - this.lastHungerQuipAt > 120000) {
-        this.lastHungerQuipAt = Date.now();
-        this.say(`yo my hunger is at ${Math.round(this.bot.hunger)}/20, got any steak or bread chief? 😭`);
+      // Auto-eat whenever hungry (< 18) OR injured and not at full hunger (needs >= 18 hunger to regen HP!)
+      const needsFood =
+        (this.bot.hunger != null && this.bot.hunger < 18) ||
+        (this.bot.health != null && this.bot.health < 18 && this.bot.hunger != null && this.bot.hunger < 20);
+      if (needsFood && Date.now() - this.lastEatAttemptAt > 15000) {
+        this.lastEatAttemptAt = Date.now();
+        const eatRes = await this.bot.eatAnyAvailableFood();
+        if (eatRes.ate) {
+          this.say(
+            eatRes.cakeSlices > 0
+              ? `mmm ate ${eatRes.cakeSlices} cake slice(s)!! hunger now ${Math.round(eatRes.hunger ?? 20)}/20, healing back up!`
+              : `cronch cronch - ate food, hunger back to ${Math.round(eatRes.hunger ?? 20)}/20 and healing up!`,
+            { allowDuplicate: true }
+          );
+        } else if (this.bot.hunger <= 8 && Date.now() - this.lastHungerQuipAt > 90000) {
+          this.lastHungerQuipAt = Date.now();
+          this.say(`yo im starving at ${Math.round(this.bot.hunger)}/20 food - toss me steak/bread or drop a cake right next to me and type !eat!`);
+        }
       }
 
       // Greet newly spotted players
@@ -651,6 +668,18 @@ export class SteveBrain {
         } else {
           this.startQuest(arg1, { announce: true });
         }
+      } else if (cmd === 'eat' || cmd === 'heal' || cmd === 'cake') {
+        const res = await this.bot.eatAnyAvailableFood();
+        if (res.ate) {
+          this.say(
+            res.cakeSlices > 0
+              ? `ate ${res.cakeSlices} slice(s) of cake!! hunger: ${Math.round(res.hunger ?? 20)}/20, hp: ${Math.round(res.health ?? 20)}/20`
+              : `cronch! ate ${res.handBites} bite(s) of food! hunger: ${Math.round(res.hunger ?? 20)}/20, hp: ${Math.round(res.health ?? 20)}/20`,
+            { allowDuplicate: true }
+          );
+        } else {
+          this.say(`couldnt find food in my hotbar or a placed cake within 2 blocks (hunger: ${Math.round(res.hunger ?? 0)}/20)!`, { allowDuplicate: true });
+        }
       } else if (cmd === 'quip' || cmd === 'joke') {
         this.say(randomPick(GAMER_QUIPS), { allowDuplicate: true });
       } else if (cmd === 'idea') {
@@ -699,7 +728,7 @@ export class SteveBrain {
 
   say(text, { allowDuplicate = false } = {}) {
     if (!text || this.bot.state !== 'spawned') return false;
-    const clean = String(text).replace(/\s+/g, ' ').trim().slice(0, 180);
+    const clean = sanitizeMinecraftAscii(text).slice(0, 180);
     if (!clean) return false;
     if (!allowDuplicate && this.recentSpoken.some((prev) => tooSimilar(prev, clean))) {
       this.log(`Suppressed repetitive message: ${clean}`);
@@ -875,11 +904,16 @@ export class SteveBrain {
         responseMimeType: 'application/json',
       },
     };
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    let res = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (res.status !== 503 && res.status !== 429) break;
+      await new Promise((r) => setTimeout(r, 1200));
+    }
     if (!res.ok) {
       throw new Error(`Gemini API HTTP ${res.status}: ${await res.text()}`);
     }
