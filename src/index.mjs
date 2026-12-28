@@ -44,7 +44,7 @@ brain = new SteveBrain(bot, rules);
 
 const server = new McpServer({
   name: 'bedrock-realms-mcp',
-  version: '3.4.0',
+  version: '4.0.0',
 });
 
 function ok(data) {
@@ -359,6 +359,28 @@ server.tool(
       if (!b) return fail(new Error('No Approved Build Zone set yet. Create one with minecraft_add_build_zone first!'));
       brain.mode = 'mybase';
       return ok(b);
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_read_memory',
+  'Inspect Steve Obsidian Second Brain vault summary: known players, danger zones (death pits), survival journal, strategic lessons learned, and lifetime stats.',
+  {},
+  async () => ok(brain.memory.getContextSummary())
+);
+
+server.tool(
+  'minecraft_strategize',
+  'Trigger an immediate Tier-2 Strategist planning cycle (Claude Sonnet / OpenAI / Gemini) reading Steve Obsidian Second Brain to pick the smartest survival play and write a journal entry.',
+  {
+    reason: z.string().optional().describe('Optional trigger note (e.g. manual_review)'),
+  },
+  async ({ reason }) => {
+    try {
+      return ok(await brain.runStrategistCycle(reason || 'mcp_tool_trigger', { force: true }));
     } catch (err) {
       return fail(err);
     }
