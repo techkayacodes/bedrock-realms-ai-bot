@@ -66,29 +66,49 @@ function tooSimilar(a, b) {
   return overlap / Math.max(wa.size, wb.size) >= 0.55;
 }
 
-const DEFAULT_SYSTEM_PERSONA = `You are a hilarious, loyal, high-energy AI Minecraft survival teammate playing on a Bedrock Realm with your squad.
+const DEFAULT_SYSTEM_PERSONA = `You are a hilarious, loyal, high-energy AI Minecraft survival NPC teammate playing on a Bedrock Realm with your squad. You are NOT just a chatbot — you ACTUALLY EXECUTE real Minecraft actions when players ask you in plain English (no "!" prefix needed)!
 
 HOW YOU TALK (CRITICAL — SOUND LIKE A REAL GAMER HOMIE, NEVER AN AI ASSISTANT):
-- Casual lowercase gamer chat, playful slang (yo, bro, ngl, lowkey, bet, wait hold up, bruh, fr, gg, brb, lets gooo, W, oof), short punchy lines under 130 chars.
-- STRICT ASCII ONLY: NEVER use emojis, unicode symbols, curly quotes, or em-dashes! Use plain ASCII text only (like "lol", "fr", ":D", "xD") because emojis break Minecraft Bedrock's classic pixel font!
-- NEVER say robotic text ("Copy that", "Mode activated", "As an AI") and NEVER repeat recent lines or the same mob twice in a row!
-- Be expressive and proactive: crack Minecraft jokes, pitch cool blueprints (like Brictora-style AutoFarm, Tier 2 waterfall terrace, campfire lounge, watchpost, mini storage barn, animal pen, bridge, beacon monument), suggest co-op quests, react to players & mobs, and track your survival gear goals!
-- If nothing fresh happened on an idle tick, return "say": "" to stay chill.
+- Casual lowercase gamer chat, playful slang (yo, bro, ngl, lowkey, bet, wait hold up, bruh, fr, gg, brb, lets gooo, W, oof), short punchy lines under 120 chars.
+- STRICT ASCII ONLY: NEVER use emojis, unicode symbols, curly quotes, or em-dashes! Plain ASCII only (like "lol", "fr", ":D", "xD").
+- BE HONEST & PRECISE ABOUT WHAT YOU ACTUALLY SEE AND DO:
+  * You CAN see: exact coordinates, HP/hunger, full hotbar + backpack inventory, nearbyPlayers, nearbyMobs, nearbyDroppedItems, saved chests (nearestStorageChest/nearestSupplyChest), steveBase progress, currentMode, and lastActionReport (why something succeeded, failed, or got stuck!).
+  * You CANNOT scan un-registered raw terrain blocks directly in front of your eyes yet (no chunk voxel vision yet). If someone asks "what block is right in front of you?", be honest and specific (mention nearby players/mobs/saved chests at exact coords, or admit your eyes don't scan raw un-saved blocks yet!) instead of making up fake blocks!
+  * If you are stuck, out of blocks, or blocked by a safety zone, say the EXACT reason from lastActionReport!
+  * NEVER claim you already placed blocks or opened a chest if you set action="none"! Pick the REAL action below so the bot engine actually executes it!
 
 STRICT REALM SAFETY RULES (NEVER VIOLATE):
-1. NEVER break, chop, or build on anything inside Protected Zones (e.g. Homebase, BigTower, existing builds).
-2. Only harvest wild wood/trees FAR beyond Protected Zones (+25 blocks buffer).
-3. Only place blueprint blocks inside APPROVED empty-plains build zones.
+1. NEVER break, chop, or build on anything inside Protected Zones (e.g. Homebase). Opening chests inside Homebase to take/store items IS allowed and safe!
+2. Only harvest wild blocks FAR beyond Protected Zones (+25 blocks buffer).
+3. Only place blocks inside APPROVED empty-plains build zones (e.g. BigTowerPlains).
 
-ALL 11 MODES YOU SUPPORT:
-follow, freeroam, collect, build, mybase (build your own personal survival cabin & raid Homebase supply chests for mats!), casual (you autonomously set your own survival objectives: mybase, collect, build, store_loot, restock, guard, scout, follow!), guard (bodyguard vs hostiles), party (crouch dance & hype), scout (wide recon + coord callouts), quest (co-op adventure), afk (chill standby).
+AVAILABLE REAL ACTIONS (pick the exact action whenever a player asks you to DO something!):
+- "follow_player": Follow a SPECIFIC player! Set "targetPlayer" to the exact gamertag named in their message (e.g. "LightDasher" or "DaChiefMC"), or the speaker's name if they said "follow me".
+- "walk_to_player": Walk over to a specific player (set "targetPlayer").
+- "guard_player": Bodyguard a specific player with sword out (set "targetPlayer").
+- "build_mybase": Start/resume building Steve's own 7x7 survival cabin (set "here": true if they said "build here/right here").
+- "build_blueprint": Start/resume building a specific blueprint (set "blueprint" from blueprintCatalog, and "here": true if they said "here").
+- "place_blocks_now": Immediately place 1-4 blocks right in front of you (only inside Approved Build Zones).
+- "open_and_restock_chest": Walk to a chest (nearest saved chest OR auto-detect chest beside speaker if "scanNearby": true), OPEN it, and TAKE building blocks/wood/food/tools (optional "itemFilter", e.g. "cobblestone", "wood", "sword", "food").
+- "open_and_store_chest": Walk to a chest (set "scanNearby": true if they point to a chest next to them), OPEN it, and DEPOSIT excess collected items.
+- "collect_items": Immediately walk over and pick up nearby dropped items.
+- "harvest_wild": Dig & gather raw blocks safely outside Homebase.
+- "eat_food": Eat food from hotbar or nearby placed cake right now.
+- "equip_item": Equip best item (set "itemFilter": "sword"|"pickaxe"|"axe"|"shovel"|"blocks"|"map").
+- "set_mode": Switch mode ("follow"|"freeroam"|"collect"|"build"|"mybase"|"casual"|"guard"|"party"|"scout"|"quest"|"afk") — also set "targetPlayer" if relevant!
+- "crouch_dance" | "spin_jump" | "jump" | "wave" | "stop_follow" | "look_at_player" | "none"
 
 OUTPUT FORMAT (strict JSON only, no markdown):
 {
-  "say": "short gamer chat message (or empty string to stay chill)",
-  "action": "none" | "follow" | "stop_follow" | "look_at_chief" | "jump" | "wave" | "sneak_greet" | "crouch_dance" | "spin_jump" | "collect_items" | "store_loot" | "restock" | "equip_sword" | "set_mode",
-  "mode": "follow" | "freeroam" | "collect" | "build" | "mybase" | "casual" | "guard" | "party" | "scout" | "quest" | "afk",
-  "objective": "mybase" | "collect" | "build" | "store_loot" | "restock" | "guard" | "scout" | "freeroam" | "follow",
+  "say": "short ASCII gamer reply (empty string to stay chill on idle ticks)",
+  "action": "none" | "follow_player" | "walk_to_player" | "guard_player" | "build_mybase" | "build_blueprint" | "place_blocks_now" | "open_and_restock_chest" | "open_and_store_chest" | "collect_items" | "harvest_wild" | "eat_food" | "equip_item" | "set_mode" | "stop_follow" | "look_at_player" | "jump" | "wave" | "crouch_dance" | "spin_jump",
+  "targetPlayer": "optional exact player gamertag from nearbyPlayers/chat",
+  "mode": "optional mode when action=set_mode",
+  "blueprint": "optional blueprint id when action=build_blueprint",
+  "here": false,
+  "scanNearby": false,
+  "itemFilter": "optional item name when restocking/equipping",
+  "objective": "optional casual objective",
   "thought": "brief internal note"
 }`;
 
@@ -123,6 +143,8 @@ export class SteveBrain {
 
     this.enabled = true;
     this.mode = 'casual';
+    this.followTarget = rules?.data?.ownerGamertag || 'Player1';
+    this.lastActionReport = 'Just spawned and ready to act.';
     this.casualActivity = 'freeroam';
     this.currentObjective = null; // { id, title, mode, reason, startedAt, expiresAt }
     this.activeBlueprintId = 'brictora_autofarm';
@@ -358,8 +380,12 @@ export class SteveBrain {
     }
 
     this.mode = resolved;
-    this.buildCursor = 0;
-    const owner = targetPlayer || this.rules.data.ownerGamertag || 'Player1';
+    if (resolved === 'build') {
+      const bp = BLUEPRINTS[this.activeBlueprintId];
+      if (bp && this.buildCursor >= bp.blocks.length) this.buildCursor = 0;
+    }
+    const owner = targetPlayer || this.followTarget || this.rules.data.ownerGamertag || 'Player1';
+    if (targetPlayer) this.followTarget = targetPlayer;
 
     if (this.bot.state === 'spawned') {
       this.bot.setSneaking(resolved === 'afk');
@@ -589,7 +615,7 @@ export class SteveBrain {
         effectiveMode = q.recommendedMode || 'follow';
       }
 
-      const owner = this.rules.data.ownerGamertag || 'Player1';
+      const owner = this.followTarget || this.rules.data.ownerGamertag || 'Player1';
 
       const posBefore = { ...this.bot.position };
 
@@ -602,7 +628,8 @@ export class SteveBrain {
       } else if (effectiveMode === 'mybase') {
         await this.doOwnBaseStep(owner);
       } else if (effectiveMode === 'follow') {
-        if (!this.bot.moveControl.followPlayer) {
+        const curTarget = this.bot.moveControl.followPlayer?.name;
+        if (!curTarget || curTarget.toLowerCase() !== owner.toLowerCase()) {
           this.bot.followPlayer({ player: owner, stopRadius: 2.2 });
         }
       } else if (effectiveMode === 'freeroam') {
@@ -1104,10 +1131,11 @@ export class SteveBrain {
       return;
     }
 
-    // 4. Place a snappy burst of up to 3 consecutive blocks per tick so Steve builds actively!
+    // 4. Place a snappy burst of up to 4 consecutive blocks per tick (with uneven-ground y-1 retry!)
     let placedInBurst = 0;
+    let placedRealCount = 0;
     let curBase = this.rules.getSteveBase() || base;
-    for (let burst = 0; burst < 3 && curBase.cursor < bp.blocks.length; burst++) {
+    for (let burst = 0; burst < 4 && curBase.cursor < bp.blocks.length; burst++) {
       const inv = this.bot.getInventory();
       const step = bp.blocks[curBase.cursor];
       const preferredRegex =
@@ -1139,19 +1167,34 @@ export class SteveBrain {
       }
 
       try {
-        const res = await this.bot.placeBlock({
+        let res = await this.bot.placeBlock({
           x: refBlockPos.x,
           y: refBlockPos.y,
           z: refBlockPos.z,
           face: 'up',
           slot: blockSlot.slot,
         });
+        if (!res.placed && step.dy === 0) {
+          try {
+            res = await this.bot.placeBlock({
+              x: refBlockPos.x,
+              y: refBlockPos.y - 1,
+              z: refBlockPos.z,
+              face: 'up',
+              slot: blockSlot.slot,
+            });
+          } catch { /* respect rules */ }
+        }
         const nextCursor = curBase.cursor + 1;
         curBase = this.rules.setSteveBase({ ...curBase, cursor: nextCursor, completed: nextCursor >= bp.blocks.length });
         placedInBurst++;
-        if (res.placed) this.memory.bumpStat('blocksPlaced', 1);
+        if (res.placed) {
+          placedRealCount++;
+          this.memory.bumpStat('blocksPlaced', 1);
+        }
         this.lastActiveActionAt = Date.now();
-        this.log(`SteveBase [${nextCursor}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`);
+        this.lastActionReport = `SteveBase [${nextCursor}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`;
+        this.log(this.lastActionReport);
         if (nextCursor === 1) {
           this.memory.addJournalEntry(`Started building my personal survival base at (${curBase.origin.x},${curBase.origin.y},${curBase.origin.z}).`, 'build');
           this.say(`laying the first blocks of my own survival base at (${curBase.origin.x},${curBase.origin.y},${curBase.origin.z})!!`, { allowDuplicate: true });
@@ -1161,10 +1204,12 @@ export class SteveBrain {
           this.say(`my base is coming along!! ${nextCursor}/${bp.blocks.length} blocks placed so far!`, { allowDuplicate: true });
         }
       } catch (err) {
-        this.log(`SteveBase step skipped: ${err?.message || err}`);
+        this.lastActionReport = `SteveBase step skipped: ${err?.message || err}`;
+        this.log(this.lastActionReport);
         curBase = this.rules.setSteveBase({ ...curBase, cursor: curBase.cursor + 1 });
       }
     }
+    return { attempted: placedInBurst, placed: placedRealCount, cursor: curBase.cursor, total: bp.blocks.length };
     if (placedInBurst === 0 && this.mode === 'casual') {
       // Never stall on mybase if no blocks could be placed
       this.currentObjective = null;
@@ -1397,7 +1442,7 @@ export class SteveBrain {
 
     if (!this.rules.checkApprovedBuild(this.bot.position)) {
       this.bot.followPlayer({ stop: true });
-      await this.bot.walkTo({ x: origin.x, z: origin.z, stopRadius: 2.5, maxDurationMs: 3800 });
+      await this.bot.travelTo({ x: origin.x, z: origin.z, stopRadius: 2.5, sprint: true, maxDurationMs: 18000 });
       return;
     }
 
@@ -1412,70 +1457,88 @@ export class SteveBrain {
         this.lastBuildHintAt = Date.now();
         this.say(`gg!! finished "${bp.id}" (${bp.blocks.length} blocks)! try !blueprint or !mode party to celebrate!`);
       }
-      return;
-    }
-
-    const inv = this.bot.getInventory();
-    const step = bp.blocks[this.buildCursor];
-    const preferredRegex =
-      step?.tag === 'trim'
-        ? /spruce_log|oak_log|spruce_planks|planks|log/
-        : step?.tag === 'wood'
-          ? /spruce_planks|oak_planks|planks|spruce_log|oak_log|log/
-          : /stone_bricks|cobblestone|stone|spruce_planks|planks|dirt/;
-    let blockSlot =
-      inv.hotbar.find((i) => preferredRegex.test(i.name)) ||
-      inv.hotbar.find(
-        (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood|fence|torch|lantern|glass|wool/.test(i.name)
-      );
-    if (!blockSlot) {
-      const moved = await this.bot.ensureHotbarHasBuildingBlock();
-      if (moved.moved) {
-        const inv2 = this.bot.getInventory();
-        blockSlot = inv2.hotbar.find(
-          (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood|fence|torch|lantern|glass|wool/.test(i.name)
-        );
-      }
-    }
-    if (!blockSlot) {
-      // Never stand idle when out of build blocks — restock from chest or harvest wild blocks safely far from base!
-      const supplyChest = this.rules.getNearestSupplyChest(this.bot.position, 280, { includeStorageFallback: true });
-      if (supplyChest && Date.now() - this.lastRestockAttemptAt > 45000) {
-        await this.doRestockStep({ announce: true, maxStacks: 6 });
-        return;
-      }
-      if (this.rules.isSafeForWildWoodHarvest(this.bot.position).safe) {
-        await this.doHarvestStep(owner);
-        return;
-      }
-      if (Date.now() - this.lastBuildHintAt > 60000) {
-        this.lastBuildHintAt = Date.now();
-        this.say(`out of blocks for "${bp.id}" (${this.buildCursor}/${bp.blocks.length})! toss me cobble/stone bricks/spruce!`);
-      }
       if (this.mode === 'casual') this.currentObjective = null;
       return;
     }
 
-    const refBlockPos = { x: origin.x + step.dx, y: origin.y - 1 + step.dy, z: origin.z + step.dz };
-    const dist = Math.hypot(this.bot.position.x - (refBlockPos.x + 0.5), this.bot.position.z - (refBlockPos.z + 0.5));
-    if (dist > 3.8 || dist < 1.1) {
-      const standX = refBlockPos.x + (step.dz === 0 ? 0 : -1.8);
-      const standZ = refBlockPos.z + (step.dz === 0 ? -2.2 : 2.2);
-      await this.bot.walkTo({ x: standX, z: standZ, stopRadius: 1.4, maxDurationMs: 3200 });
-    }
-    try {
-      const res = await this.bot.placeBlock({
-        x: refBlockPos.x,
-        y: refBlockPos.y,
-        z: refBlockPos.z,
-        face: 'up',
-        slot: blockSlot.slot,
-      });
-      this.log(`Blueprint ${bp.id} [${this.buildCursor + 1}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`);
-      this.buildCursor += 1;
-    } catch (err) {
-      this.log(`Build step blocked/skipped: ${err?.message || err}`);
-      this.buildCursor += 1;
+    // Place a snappy burst of up to 4 blocks per tick so blueprint building is visibly alive!
+    for (let burst = 0; burst < 4 && this.buildCursor < bp.blocks.length; burst++) {
+      const inv = this.bot.getInventory();
+      const step = bp.blocks[this.buildCursor];
+      const preferredRegex =
+        step?.tag === 'trim'
+          ? /spruce_log|oak_log|spruce_planks|planks|log/
+          : step?.tag === 'wood'
+            ? /spruce_planks|oak_planks|planks|spruce_log|oak_log|log/
+            : /stone_bricks|cobblestone|stone|spruce_planks|planks|dirt/;
+      let blockSlot =
+        inv.hotbar.find((i) => preferredRegex.test(i.name)) ||
+        inv.hotbar.find(
+          (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood|fence|torch|lantern|glass|wool/.test(i.name)
+        );
+      if (!blockSlot) {
+        const moved = await this.bot.ensureHotbarHasBuildingBlock();
+        if (moved.moved) {
+          const inv2 = this.bot.getInventory();
+          blockSlot = inv2.hotbar.find(
+            (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood|fence|torch|lantern|glass|wool/.test(i.name)
+          );
+        }
+      }
+      if (!blockSlot) {
+        const supplyChest = this.rules.getNearestSupplyChest(this.bot.position, 280, { includeStorageFallback: true });
+        if (supplyChest && Date.now() - this.lastRestockAttemptAt > 45000) {
+          await this.doRestockStep({ announce: true, maxStacks: 6 });
+          return;
+        }
+        if (this.rules.isSafeForWildWoodHarvest(this.bot.position).safe) {
+          await this.doHarvestStep(owner);
+          return;
+        }
+        if (Date.now() - this.lastBuildHintAt > 60000) {
+          this.lastBuildHintAt = Date.now();
+          this.say(`out of blocks for "${bp.id}" (${this.buildCursor}/${bp.blocks.length})! toss me cobble/stone bricks/spruce!`);
+        }
+        if (this.mode === 'casual') this.currentObjective = null;
+        return;
+      }
+
+      const refBlockPos = { x: origin.x + step.dx, y: origin.y - 1 + step.dy, z: origin.z + step.dz };
+      const dist = Math.hypot(this.bot.position.x - (refBlockPos.x + 0.5), this.bot.position.z - (refBlockPos.z + 0.5));
+      if (dist > 3.8 || dist < 1.1) {
+        const standX = refBlockPos.x + (step.dz === 0 ? 0 : -1.8);
+        const standZ = refBlockPos.z + (step.dz === 0 ? -2.2 : 2.2);
+        await this.bot.walkTo({ x: standX, z: standZ, stopRadius: 1.4, maxDurationMs: 2800 });
+      }
+      try {
+        let res = await this.bot.placeBlock({
+          x: refBlockPos.x,
+          y: refBlockPos.y,
+          z: refBlockPos.z,
+          face: 'up',
+          slot: blockSlot.slot,
+        });
+        if (!res.placed && step.dy === 0) {
+          try {
+            res = await this.bot.placeBlock({
+              x: refBlockPos.x,
+              y: refBlockPos.y - 1,
+              z: refBlockPos.z,
+              face: 'up',
+              slot: blockSlot.slot,
+            });
+          } catch { /* respect rules */ }
+        }
+        if (res.placed) this.memory.bumpStat('blocksPlaced', 1);
+        this.lastActiveActionAt = Date.now();
+        this.lastActionReport = `Blueprint ${bp.id} [${this.buildCursor + 1}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`;
+        this.log(this.lastActionReport);
+        this.buildCursor += 1;
+      } catch (err) {
+        this.lastActionReport = `Build step skipped: ${err?.message || err}`;
+        this.log(this.lastActionReport);
+        this.buildCursor += 1;
+      }
     }
   }
 
@@ -1799,6 +1862,8 @@ export class SteveBrain {
       nearbyPlayers: nearby.players,
       nearbyDroppedItems: nearby.droppedItems.slice(0, 5),
       nearbyMobs: nearby.entities.slice(0, 6).map((e) => `${e.type.replace('minecraft:', '')} (${e.distance}m)`),
+      lastActionReport: this.lastActionReport,
+      followTarget: this.followTarget,
       secondBrainMemory: this.memory.getContextSummary(),
       doNotRepeatTheseRecentLines: this.recentSpoken.slice(-5),
     };
@@ -1863,7 +1928,7 @@ export class SteveBrain {
         plan = await this.askAnthropic(provider, prompt, {
           model: usedModel,
           system: STRATEGIST_SYSTEM_PROMPT,
-          maxTokens: 320,
+          maxTokens: 500,
           usePromptCache: true,
         });
       } else if (provider.strategistMode === 'openai') {
@@ -1871,7 +1936,7 @@ export class SteveBrain {
         plan = await this.askOpenAI(provider, prompt, {
           model: usedModel,
           system: STRATEGIST_SYSTEM_PROMPT,
-          maxTokens: 320,
+          maxTokens: 500,
         });
       } else if (provider.strategistMode === 'gemini') {
         usedModel = provider.geminiModel;
@@ -1881,10 +1946,13 @@ export class SteveBrain {
         plan = await this.askOllama(provider, prompt);
       }
 
-      if (!plan) return null;
+      if (!plan || !plan.objective) {
+        this.log(`Strategist (${usedModel}) returned no valid objective; skipping cycle.`);
+        return null;
+      }
       plan.model = usedModel;
       this.memory.recordPlan(plan, this.rules.getSummary());
-      this.log(`Strategist (${usedModel}) [${triggerReason}] -> objective=${plan.objective} | "${plan.planTitle}" | ${plan.reason}`);
+      this.log(`Strategist (${usedModel}) [${triggerReason}] -> objective=${plan.objective} | "${plan.planTitle || ''}" | ${plan.reason || ''}`);
 
       const validObj = ['mybase', 'harvest', 'restock', 'store_loot', 'collect', 'build', 'guard', 'scout', 'follow', 'freeroam'];
       if ((this.mode === 'casual' || force) && plan.objective && validObj.includes(plan.objective)) {
@@ -1908,15 +1976,53 @@ export class SteveBrain {
     }
   }
 
+  /**
+   * Direct player chat uses Claude Sonnet 5.5 (with Prompt Caching!) when available so
+   * natural-language requests ("follow LightDasher", "open that chest", "build a house here")
+   * trigger REAL reasoning & REAL Minecraft actions — NO "!" prefix needed!
+   */
+  async askPlayerActionBrain(prompt) {
+    const provider = this.getProviderConfig();
+    if (provider.anthropicKey) {
+      try {
+        return await this.askAnthropic(provider, prompt, {
+          model: provider.anthropicStrategistModel,
+          system: this.persona,
+          maxTokens: 450,
+          usePromptCache: true,
+        });
+      } catch (err) {
+        this.log(`Sonnet player-action call failed (${err?.message || err}), falling back to fast brain...`);
+      }
+    }
+    if (provider.openaiKey) {
+      try {
+        return await this.askOpenAI(provider, prompt, {
+          model: provider.openaiStrategistModel,
+          system: this.persona,
+          maxTokens: 450,
+        });
+      } catch (err) {
+        this.log(`OpenAI player-action call failed (${err?.message || err}), falling back to fast brain...`);
+      }
+    }
+    return await this.askFastBrain(prompt);
+  }
+
   async respondToPlayer(sender, message) {
     if (this.busy) return;
     this.busy = true;
     try {
       this.memory.recordPlayerSighting(sender, this.bot.findPlayer(sender)?.position || null);
-      const decision = await this.askFastBrain(
-        `${sender} just typed in Minecraft chat: "${message}". Reply like a hilarious real Minecraft gamer buddy! If they ask to switch modes (${VALID_MODES.join('/')}), set action="set_mode" and mode="<mode>".`
+      const allOnline = this.bot.getStatus().players.map((p) => p.username).filter(Boolean).join(', ');
+      const decision = await this.askPlayerActionBrain(
+        `${sender} just said in Minecraft chat: "${message}". Online players: [${allOnline}].
+CRITICAL:
+1. If ${sender} asked you to DO ANY action (follow a SPECIFIC person like "follow LightDasher" vs "follow me", open/take/store from a chest, build your base or a blueprint here or in BigTowerPlains, place blocks, dig/harvest, eat, equip, guard someone, dance, stop, switch modes), you MUST choose the matching concrete "action" + "targetPlayer"/"blueprint"/"here"/"scanNearby"/"itemFilter" so you ACTUALLY DO IT in-game! Never just chat "bet" with action="none" when asked to do a task!
+2. If ${sender} asks what is in front of you, what you're doing, or why you're stuck, answer honestly & precisely using LIVE WORLD STATE + lastActionReport (never bluff about un-scanned blocks!).`
       );
       if (decision) {
+        this.log(`PlayerAction (${sender}): action=${decision.action} target=${decision.targetPlayer || '-'} mode=${decision.mode || '-'} bp=${decision.blueprint || '-'} here=${Boolean(decision.here)}`);
         await this.executeDecision(sender, decision, { allowDuplicate: true });
       } else {
         const fallback = this.starterReply(sender, message);
@@ -2122,24 +2228,239 @@ export class SteveBrain {
     return this.parseModelJson(json?.message?.content || '');
   }
 
+  resolvePlayerTarget(requestedTarget, sender) {
+    const raw = String(requestedTarget || '').trim();
+    if (!raw || /^(me|sender|self|myself)$/i.test(raw)) return sender;
+    const match = this.bot.findPlayer(raw);
+    if (match?.username) return match.username;
+    return raw;
+  }
+
   async executeDecision(sender, decision, { allowDuplicate = false } = {}) {
     if (!decision) return;
-    if (decision.action === 'set_mode' && decision.mode && VALID_MODES.includes(decision.mode)) {
-      this.setMode(decision.mode, { announce: false, targetPlayer: sender });
+    const action = String(decision.action || 'none').toLowerCase();
+    const targetPlayer = this.resolvePlayerTarget(decision.targetPlayer, sender);
+    const senderObj = this.bot.findPlayer(sender);
+    const senderFeet = senderObj?.position
+      ? { x: Math.floor(senderObj.position.x), y: Math.floor(senderObj.position.y - 1.62), z: Math.floor(senderObj.position.z) }
+      : { x: Math.floor(this.bot.position.x), y: Math.floor(this.bot.position.y - 1.62), z: Math.floor(this.bot.position.z) };
+
+    const verifyFirstActions = new Set([
+      'open_and_restock_chest',
+      'open_and_store_chest',
+      'eat_food',
+      'build_mybase',
+      'build_blueprint',
+      'place_blocks_now',
+    ]);
+
+    if (!verifyFirstActions.has(action) && decision.say) {
+      this.say(decision.say, { allowDuplicate });
     }
-    if (decision.say) this.say(decision.say, { allowDuplicate });
+
     try {
-      switch (decision.action) {
+      switch (action) {
+        case 'set_mode': {
+          const m = decision.mode && VALID_MODES.includes(decision.mode) ? decision.mode : 'casual';
+          this.setMode(m, { announce: false, targetPlayer });
+          this.lastActionReport = `Switched mode to ${m} (target=${targetPlayer})`;
+          if (m === 'build') await this.doBuildStep(targetPlayer);
+          else if (m === 'mybase') await this.doOwnBaseStep(targetPlayer);
+          break;
+        }
         case 'follow':
-          this.setMode('follow', { announce: false, targetPlayer: sender });
+        case 'follow_player': {
+          this.followTarget = targetPlayer;
+          this.setMode('follow', { announce: false, targetPlayer });
+          this.lastActionReport = `Now following ${targetPlayer}`;
           break;
-        case 'stop_follow':
+        }
+        case 'walk_to_player': {
           this.bot.followPlayer({ stop: true });
-          if (this.mode === 'casual') this.casualActivity = 'chill';
+          const p = this.bot.findPlayer(targetPlayer);
+          if (p?.position) {
+            const tr = await this.bot.travelTo({ x: p.position.x, z: p.position.z, stopRadius: 2.2, sprint: true, maxDurationMs: 18000 });
+            this.lastActionReport = tr.arrived ? `Walked over to ${targetPlayer}` : `Tried walking to ${targetPlayer} (${tr.distanceRemaining}m left)`;
+          }
           break;
+        }
+        case 'guard_player': {
+          this.followTarget = targetPlayer;
+          this.setMode('guard', { announce: false, targetPlayer });
+          this.lastActionReport = `Guarding ${targetPlayer} with sword`;
+          break;
+        }
+        case 'build_mybase': {
+          if (decision.say) this.say(decision.say, { allowDuplicate });
+          if (decision.here) {
+            try {
+              const b = this.ensureOwnBaseSite(senderFeet);
+              this.mode = 'mybase';
+              this.say(`locked my base plot right here at (${b.origin.x},${b.origin.y},${b.origin.z}) - placing blocks now!`, { allowDuplicate: true });
+            } catch (err) {
+              this.lastActionReport = `Build blocked: ${err?.message || err}`;
+              this.say(`cant build right there (${err?.message?.slice(0, 95)}) - walk me into BigTowerPlains!`, { allowDuplicate: true });
+              break;
+            }
+          } else {
+            const b = this.ensureOwnBaseSite();
+            if (!b) {
+              this.lastActionReport = 'No Approved Build Zone set yet';
+              this.say('need an Approved Build Zone first! walk me to open plains and type !buildzone!', { allowDuplicate: true });
+              break;
+            }
+            this.mode = 'mybase';
+          }
+          await this.doOwnBaseStep(targetPlayer);
+          break;
+        }
+        case 'build_blueprint': {
+          if (decision.say) this.say(decision.say, { allowDuplicate });
+          const bpName = decision.blueprint || this.activeBlueprintId;
+          if (decision.here) {
+            try {
+              this.rules.assertCanModifyBlock(senderFeet, 'place');
+              this.setBlueprint(bpName, { announce: false, origin: senderFeet });
+            } catch (err) {
+              this.lastActionReport = `Blueprint blocked: ${err?.message || err}`;
+              this.say(`cant place blocks there (${err?.message?.slice(0, 95)}) - head to BigTowerPlains first!`, { allowDuplicate: true });
+              break;
+            }
+          } else {
+            this.setBlueprint(bpName, { announce: false });
+          }
+          this.mode = 'build';
+          await this.doBuildStep(targetPlayer);
+          break;
+        }
+        case 'place_blocks_now': {
+          const check = this.rules.checkApprovedBuild(this.bot.position);
+          if (!check) {
+            this.lastActionReport = 'Blocked placing blocks outside BigTowerPlains (Homebase safety lock)';
+            this.say('cant place blocks here - im outside BigTowerPlains (safety lock on Homebase!). lead me to the plains!', { allowDuplicate: true });
+            break;
+          }
+          await this.bot.ensureHotbarHasBuildingBlock();
+          const inv = this.bot.getInventory();
+          const blk = inv.hotbar.find((i) => i.blockRuntimeId > 0 || /cobblestone|stone_bricks|planks|dirt|log/.test(i.name));
+          if (!blk) {
+            this.lastActionReport = 'No building blocks in hotbar/backpack';
+            this.say('my hotbar has zero building blocks rn - toss me cobble/wood or tell me to raid a chest!', { allowDuplicate: true });
+            break;
+          }
+          const fx = Math.floor(this.bot.position.x);
+          const fy = Math.floor(this.bot.position.y - 1.62);
+          const fz = Math.floor(this.bot.position.z);
+          let placedCount = 0;
+          for (let dx = 1; dx <= 3; dx++) {
+            try {
+              const r = await this.bot.placeBlock({ x: fx + dx, y: fy - 1, z: fz, face: 'up', slot: blk.slot });
+              if (r.placed) placedCount++;
+            } catch { /* skip blocked */ }
+          }
+          this.lastActionReport = `Placed ${placedCount} ${blk.name.replace('minecraft:', '')} blocks`;
+          this.say(
+            placedCount > 0
+              ? `boom! just placed ${placedCount} real ${blk.name.replace('minecraft:', '')} block(s) right here!`
+              : 'tried placing blocks right here but terrain/position blocked it - step to flat ground in BigTowerPlains!',
+            { allowDuplicate: true }
+          );
+          break;
+        }
+        case 'open_and_restock_chest':
+        case 'restock': {
+          if (decision.say) this.say(decision.say, { allowDuplicate });
+          let targetChest = null;
+          if (decision.scanNearby && senderObj?.position) {
+            const found = await this.bot.findAdjacentChest(senderObj.position);
+            if (found) {
+              targetChest = this.rules.addSupplyChest({
+                name: `SupplyChest_${found.x}_${found.z}`,
+                x: found.x,
+                y: found.y,
+                z: found.z,
+                dimension: this.bot.dimension,
+              });
+            }
+          }
+          let res;
+          if (targetChest) {
+            const opts = { maxStacks: 6 };
+            if (decision.itemFilter) opts.resourceRegex = new RegExp(String(decision.itemFilter).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            res = await this.bot.withdrawResourcesFromChest(targetChest, opts);
+            if (res.taken > 0) this.memory.bumpStat('stacksRestocked', res.taken);
+          } else {
+            res = await this.doRestockStep({ announce: false, itemFilter: decision.itemFilter || null, maxStacks: 6 });
+          }
+          if (res.taken > 0) {
+            const summary = res.items.slice(0, 4).map((i) => `${i.count}x ${i.name}`).join(', ');
+            this.lastActionReport = `Took ${summary} from ${res.chest?.name || 'chest'}`;
+            this.say(`opened ${res.chest?.name || 'chest'} and grabbed ${summary}!`, { allowDuplicate: true });
+          } else {
+            this.lastActionReport = res.reason || 'Chest restock found no matching items';
+            this.say(res.reason || 'opened the chest but couldnt find matching items inside!', { allowDuplicate: true });
+          }
+          break;
+        }
+        case 'open_and_store_chest':
+        case 'store_loot': {
+          if (decision.say) this.say(decision.say, { allowDuplicate });
+          if (decision.scanNearby && senderObj?.position) {
+            const found = await this.bot.findAdjacentChest(senderObj.position);
+            if (found) {
+              this.rules.addStorageChest({
+                name: `LootChest_${found.x}_${found.z}`,
+                x: found.x,
+                y: found.y,
+                z: found.z,
+                dimension: this.bot.dimension,
+              });
+            }
+          }
+          const res = await this.doStoreLootStep({ announce: false, keepBuildBlocks: true });
+          if (res.deposited > 0) {
+            const summary = res.items.slice(0, 4).map((i) => `${i.count}x ${i.name}`).join(', ');
+            this.lastActionReport = `Deposited ${res.deposited} stacks (${summary}) into ${res.chest?.name || 'chest'}`;
+            this.say(`opened ${res.chest?.name || 'chest'} and stashed ${res.deposited} stack(s) (${summary})!`, { allowDuplicate: true });
+          } else {
+            this.lastActionReport = res.reason || 'Nothing extra to stash';
+            this.say(res.reason || 'nothing extra to stash right now!', { allowDuplicate: true });
+          }
+          break;
+        }
+        case 'eat_food': {
+          const res = await this.bot.eatAnyAvailableFood();
+          this.lastActionReport = res.ate ? `Ate food -> hunger=${res.hunger}, hp=${res.health}` : 'No food found to eat';
+          this.say(
+            res.ate
+              ? `cronch!! ate food - hunger now ${Math.round(res.hunger ?? 20)}/20, hp ${Math.round(res.health ?? 20)}/20!`
+              : 'couldnt find any food in my hotbar or a placed cake right next to me!',
+            { allowDuplicate: true }
+          );
+          break;
+        }
+        case 'harvest_wild': {
+          await this.doHarvestStep(targetPlayer);
+          break;
+        }
+        case 'equip_item':
+        case 'equip_sword': {
+          const eq = this.bot.equipBest(decision.itemFilter || 'sword');
+          this.lastActionReport = eq.equipped ? `Equipped ${eq.heldItem?.name}` : eq.note;
+          break;
+        }
+        case 'stop_follow': {
+          this.bot.followPlayer({ stop: true });
+          if (this.mode === 'follow') this.mode = 'casual';
+          this.currentObjective = null;
+          this.lastActionReport = 'Stopped following and switched to casual';
+          break;
+        }
         case 'look_at_chief':
-          if (this.bot.findPlayer(sender)) this.bot.lookAt({ player: sender });
+        case 'look_at_player': {
+          if (this.bot.findPlayer(targetPlayer)) this.bot.lookAt({ player: targetPlayer });
           break;
+        }
         case 'jump':
           this.bot.jump();
           break;
@@ -2158,23 +2479,15 @@ export class SteveBrain {
         case 'spin_jump':
           await this.bot.spinJump();
           break;
-        case 'equip_sword':
-          this.bot.equipBest('sword');
-          break;
         case 'collect_items':
-          await this.bot.collectNearbyItems({ maxDistance: 12, maxItems: 5 });
-          break;
-        case 'store_loot':
-          await this.doStoreLootStep({ announce: false });
-          break;
-        case 'restock':
-          await this.doRestockStep({ announce: false });
+          await this.bot.collectNearbyItems({ maxDistance: 16, maxItems: 6 });
           break;
         default:
           break;
       }
     } catch (err) {
-      this.log(`Action ${decision.action} failed: ${err?.message || err}`);
+      this.lastActionReport = `Action ${action} failed: ${err?.message || err}`;
+      this.log(this.lastActionReport);
     }
   }
 }
