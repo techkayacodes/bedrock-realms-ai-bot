@@ -1,5 +1,6 @@
 node_modules/
 auth-cache/
+memory/
 .env
 world-rules.json
 *.log
