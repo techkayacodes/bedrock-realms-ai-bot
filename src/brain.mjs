@@ -15,6 +15,7 @@ export const VALID_MODES = [
   'freeroam',
   'collect',
   'build',
+  'mybase',
   'casual',
   'guard',
   'party',
@@ -78,15 +79,15 @@ STRICT REALM SAFETY RULES (NEVER VIOLATE):
 2. Only harvest wild wood/trees FAR beyond Protected Zones (+25 blocks buffer).
 3. Only place blueprint blocks inside APPROVED empty-plains build zones.
 
-ALL 10 MODES YOU SUPPORT:
-follow, freeroam, collect, build, casual (you autonomously set your own survival objectives: collect, build, store_loot, guard, scout, follow!), guard (bodyguard vs hostiles), party (crouch dance & hype), scout (wide recon + coord callouts), quest (co-op adventure), afk (chill standby).
+ALL 11 MODES YOU SUPPORT:
+follow, freeroam, collect, build, mybase (build your own personal survival cabin & raid Homebase supply chests for mats!), casual (you autonomously set your own survival objectives: mybase, collect, build, store_loot, restock, guard, scout, follow!), guard (bodyguard vs hostiles), party (crouch dance & hype), scout (wide recon + coord callouts), quest (co-op adventure), afk (chill standby).
 
 OUTPUT FORMAT (strict JSON only, no markdown):
 {
   "say": "short gamer chat message (or empty string to stay chill)",
-  "action": "none" | "follow" | "stop_follow" | "look_at_chief" | "jump" | "wave" | "sneak_greet" | "crouch_dance" | "spin_jump" | "collect_items" | "store_loot" | "equip_sword" | "set_mode",
-  "mode": "follow" | "freeroam" | "collect" | "build" | "casual" | "guard" | "party" | "scout" | "quest" | "afk",
-  "objective": "collect" | "build" | "store_loot" | "guard" | "scout" | "freeroam" | "follow",
+  "action": "none" | "follow" | "stop_follow" | "look_at_chief" | "jump" | "wave" | "sneak_greet" | "crouch_dance" | "spin_jump" | "collect_items" | "store_loot" | "restock" | "equip_sword" | "set_mode",
+  "mode": "follow" | "freeroam" | "collect" | "build" | "mybase" | "casual" | "guard" | "party" | "scout" | "quest" | "afk",
+  "objective": "mybase" | "collect" | "build" | "store_loot" | "restock" | "guard" | "scout" | "freeroam" | "follow",
   "thought": "brief internal note"
 }`;
 
@@ -118,7 +119,9 @@ export class SteveBrain {
     this.lastEatAttemptAt = 0;
     this.lastScoutCalloutAt = 0;
     this.lastStoreAttemptAt = 0;
+    this.lastRestockAttemptAt = 0;
     this.lastChestHintAt = 0;
+    this.lastSupplyHintAt = 0;
     this.lastObjectiveSwitchAt = 0;
     this.recentSpoken = [];
     this.seenPlayers = new Set();
@@ -209,6 +212,8 @@ export class SteveBrain {
       protectedZones: this.rules.data.protectedZones.map((z) => z.name),
       approvedBuildZones: this.rules.data.approvedBuildZones.map((z) => z.name),
       storageChests: (this.rules.data.storageChests || []).map((c) => `${c.name} (${c.x},${c.y},${c.z})`),
+      supplyChests: (this.rules.data.supplyChests || []).map((c) => `${c.name} (${c.x},${c.y},${c.z})`),
+      steveBase: this.rules.getSteveBase(),
     };
   }
 
@@ -225,6 +230,11 @@ export class SteveBrain {
       survival: 'collect',
       build: 'build',
       builder: 'build',
+      mybase: 'mybase',
+      ownbase: 'mybase',
+      home: 'mybase',
+      house: 'mybase',
+      cabin: 'mybase',
       casual: 'casual',
       auto: 'casual',
       freewill: 'casual',
@@ -285,6 +295,7 @@ export class SteveBrain {
           build: this.rules.data.approvedBuildZones.length
             ? `lets build! heading into ${this.rules.data.approvedBuildZones[0]} for "${bp.id}"`
             : `ready to build "${bp.id}"! walk me to open plains and drop !buildzone first`,
+          mybase: `im building my OWN survival base now!! grabbing mats & laying foundations in the plains!`,
           casual: `casual mode on — im making my own plays now lol`,
           guard: `bodyguard mode ON! sword out, watching for creepers & zombies fr`,
           party: `PARTY MODE!! crouch spam dance engaged lets goooo!!`,
@@ -396,6 +407,10 @@ export class SteveBrain {
 
       if (effectiveMode === 'store_loot') {
         await this.doStoreLootStep({ announce: true });
+      } else if (effectiveMode === 'restock') {
+        await this.doRestockStep({ announce: true });
+      } else if (effectiveMode === 'mybase') {
+        await this.doOwnBaseStep(owner);
       } else if (effectiveMode === 'follow') {
         if (!this.bot.moveControl.followPlayer) {
           this.bot.followPlayer({ player: owner, stopRadius: 2.2 });
@@ -422,7 +437,7 @@ export class SteveBrain {
   }
 
   setCasualObjective(mode, { title, reason, durationMs = 75000, announce = true } = {}) {
-    const valid = ['collect', 'build', 'store_loot', 'guard', 'scout', 'freeroam', 'follow', 'party'];
+    const valid = ['mybase', 'collect', 'build', 'store_loot', 'restock', 'guard', 'scout', 'freeroam', 'follow', 'party'];
     const resolved = valid.includes(mode) ? mode : 'freeroam';
     const prevMode = this.currentObjective?.mode;
     this.casualActivity = resolved;
@@ -447,6 +462,8 @@ export class SteveBrain {
       if (announce && prevMode !== resolved && Date.now() - this.lastSpokeAt > 18000) {
         const bp = BLUEPRINTS[this.activeBlueprintId];
         const callouts = {
+          mybase: `new objective: working on my OWN survival base! grabbing mats & building my cabin!`,
+          restock: `new objective: swinging by a supply chest to grab cobble & wood for my builds!`,
           collect: `new objective: switching to collect mode to grab loot nearby!`,
           build: `new objective: switching to build mode - working on ${bp?.id || 'blueprint'} in the plains!`,
           store_loot: `new objective: pockets getting full, heading to stash my loot in a chest!`,
@@ -532,14 +549,31 @@ export class SteveBrain {
     // 4. Time to pick a fresh self-directed objective!
     const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.brictora_autofarm;
     const hasBuildZone = this.rules.data.approvedBuildZones.length > 0;
-    const hasBuildBlocks = inv.hotbar.some(
-      (i) => i.blockRuntimeId > 0 || /stone_bricks|cobblestone|planks|log|dirt/.test(i.name)
-    );
-    const canBuild = hasBuildZone && hasBuildBlocks && this.buildCursor < bp.blocks.length;
+    const { totalBlocks } = this.bot.countBuildingBlocks();
+    const supplyChest = this.rules.getNearestSupplyChest(this.bot.position, 260);
+    const ownBase = this.rules.getSteveBase();
+    const ownBaseUnfinished = !ownBase || !ownBase.completed;
+    const canBuild = hasBuildZone && totalBlocks > 0 && this.buildCursor < bp.blocks.length;
 
     const candidates = [];
+    if (hasBuildZone && ownBaseUnfinished && (totalBlocks > 0 || supplyChest)) {
+      candidates.push({
+        mode: 'mybase',
+        weight: 4,
+        title: `Build Steve's own survival base (${ownBase?.cursor || 0}/${BLUEPRINTS.steve_base.blocks.length})`,
+        durationMs: 95000,
+      });
+    }
+    if (totalBlocks < 16 && supplyChest && now - this.lastRestockAttemptAt > 120000) {
+      candidates.push({
+        mode: 'restock',
+        weight: 3,
+        title: `Restock building mats from ${supplyChest.name}`,
+        durationMs: 65000,
+      });
+    }
     if (canBuild) {
-      candidates.push({ mode: 'build', weight: 3, title: `Build ${bp.id} (${this.buildCursor}/${bp.blocks.length})`, durationMs: 85000 });
+      candidates.push({ mode: 'build', weight: 2, title: `Build ${bp.id} (${this.buildCursor}/${bp.blocks.length})`, durationMs: 85000 });
     }
     if (stashable.length >= 2 && (nearestChest || canPlaceOwnChest) && now - this.lastStoreAttemptAt > 120000) {
       candidates.push({ mode: 'store_loot', weight: 2, title: `Organize loot into ${nearestChest?.name || 'chest'}`, durationMs: 45000 });
@@ -650,6 +684,216 @@ export class SteveBrain {
       this.currentObjective = null;
     }
     return res;
+  }
+
+  /**
+   * Walk to a registered Supply Chest (even inside Homebase! Opening a chest never breaks blocks!)
+   * and take building materials, wood, food, and tools to build Steve's own base!
+   */
+  async doRestockStep({ announce = true, itemFilter = null, maxStacks = 6 } = {}) {
+    this.lastRestockAttemptAt = Date.now();
+    let chest = this.rules.getNearestSupplyChest(this.bot.position, 280, { includeStorageFallback: true });
+
+    // If no supply chest is registered yet, check if there is already a chest right next to Steve!
+    if (!chest) {
+      const adjacent = await this.bot.findAdjacentChest(this.bot.position);
+      if (adjacent) {
+        chest = this.rules.addSupplyChest({
+          name: `SupplyChest_${adjacent.x}_${adjacent.z}`,
+          x: adjacent.x,
+          y: adjacent.y,
+          z: adjacent.z,
+          dimension: this.bot.dimension,
+        });
+      }
+    }
+
+    if (!chest) {
+      if (this.mode === 'casual' && this.currentObjective?.mode === 'restock') this.currentObjective = null;
+      return {
+        taken: 0,
+        items: [],
+        reason: 'No supply chest registered yet! Stand by a Homebase chest and type !setsupply HomeChest (or !setsupply HomeChest X Y Z).',
+      };
+    }
+
+    if (announce && chest.distance > 12) {
+      this.say(`heading over to ${chest.name} (${chest.x},${chest.y},${chest.z}) to grab mats for my base!`, { allowDuplicate: true });
+    }
+
+    const opts = { maxStacks };
+    if (itemFilter) {
+      const escaped = String(itemFilter).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      opts.resourceRegex = new RegExp(escaped, 'i');
+    }
+
+    const res = await this.bot.withdrawResourcesFromChest(chest, opts);
+    if (res.taken > 0) {
+      const summary = res.items.slice(0, 4).map((i) => `${i.count}x ${i.name}`).join(', ');
+      if (announce) {
+        this.say(`grabbed ${res.taken} stack(s) from ${chest.name} (${summary})! ready to build!`, { allowDuplicate: true });
+      }
+    } else if (announce && res.reason) {
+      this.log(`Restock result: ${res.reason}`);
+    }
+
+    if (this.mode === 'casual' && this.currentObjective?.mode === 'restock') {
+      this.currentObjective = null;
+    }
+    return res;
+  }
+
+  /**
+   * Initialize or locate Steve's own personal survival base inside an Approved Build Zone.
+   */
+  ensureOwnBaseSite(customOrigin = null) {
+    let base = this.rules.getSteveBase();
+    if (customOrigin) {
+      const origin = { x: Math.floor(customOrigin.x), y: Math.floor(customOrigin.y), z: Math.floor(customOrigin.z) };
+      this.rules.assertCanModifyBlock(origin, 'place');
+      base = this.rules.setSteveBase({
+        name: "Steve's Base",
+        blueprintId: 'steve_base',
+        origin,
+        cursor: 0,
+        completed: false,
+      });
+      return base;
+    }
+    if (base && base.origin) return base;
+
+    const zones = this.rules.data.approvedBuildZones;
+    if (!zones.length) return null;
+    const z = zones[0];
+    // Pick a clean 7x7 corner inside the Approved Build Zone (safely offset from AutoFarm builds!)
+    const origin = {
+      x: Math.min(z.max.x - 8, z.min.x + 4),
+      y: Math.max(z.min.y + 1, Math.floor(this.bot.position.y - 1.62)),
+      z: Math.max(z.min.z + 2, z.max.z - 10),
+    };
+    base = this.rules.setSteveBase({
+      name: "Steve's Base",
+      blueprintId: 'steve_base',
+      origin,
+      cursor: 0,
+      completed: false,
+    });
+    return base;
+  }
+
+  /**
+   * Autonomous multi-stage workflow for Steve building HIS OWN survival base:
+   * 1. Pick/load his base plot inside an Approved Build Zone (never touching Homebase!)
+   * 2. If low on blocks -> scoop nearby drops OR walk to a Homebase Supply Chest to take cobble/wood!
+   * 3. Move backpack blocks into hotbar automatically as needed.
+   * 4. Build `steve_base` block-by-block, persisting progress to world-rules.json!
+   */
+  async doOwnBaseStep(owner) {
+    const base = this.ensureOwnBaseSite();
+    if (!base) {
+      if (Date.now() - this.lastBuildHintAt > 60000) {
+        this.lastBuildHintAt = Date.now();
+        this.say(`yo i wanna build my own base! walk me to open plains and type !buildzone first!`);
+      }
+      return;
+    }
+
+    const bp = BLUEPRINTS[base.blueprintId] || BLUEPRINTS.steve_base;
+    if (base.completed || base.cursor >= bp.blocks.length) {
+      if (!base.completed) {
+        this.rules.setSteveBase({ ...base, completed: true });
+        this.say(`YO WE DID IT!! my own survival base at (${base.origin.x},${base.origin.y},${base.origin.z}) is COMPLETE!! come check out my crib!!`, { allowDuplicate: true });
+        this.bot.crouchDance(4).catch(() => {});
+      }
+      if (this.mode === 'casual' && this.currentObjective?.mode === 'mybase') {
+        this.currentObjective = null;
+      }
+      return;
+    }
+
+    // 1. Check if we need building blocks!
+    let { hotbarBlocks, totalBlocks } = this.bot.countBuildingBlocks();
+    if (totalBlocks < 4) {
+      // First scoop any nearby dropped items
+      const nearby = this.bot.getNearby({ maxDistance: 16 });
+      if (nearby.droppedItems.length > 0) {
+        await this.doCollectStep(owner);
+        ({ hotbarBlocks, totalBlocks } = this.bot.countBuildingBlocks());
+      }
+    }
+
+    if (totalBlocks < 4) {
+      const supplyChest = this.rules.getNearestSupplyChest(this.bot.position, 280, { includeStorageFallback: true });
+      if (supplyChest && Date.now() - this.lastRestockAttemptAt > 45000) {
+        const restock = await this.doRestockStep({ announce: true, maxStacks: 6 });
+        if (restock.taken > 0) {
+          // Walk back toward Steve's base right after restocking!
+          await this.bot.travelTo({ x: base.origin.x + 3, z: base.origin.z + 3, stopRadius: 3.5, sprint: true, maxDurationMs: 30000 });
+          ({ hotbarBlocks, totalBlocks } = this.bot.countBuildingBlocks());
+        }
+      } else if (!supplyChest && Date.now() - this.lastSupplyHintAt > 120000) {
+        this.lastSupplyHintAt = Date.now();
+        this.say(`need cobble/wood to build my own base (${base.cursor}/${bp.blocks.length})! stand by a Homebase chest and type !setsupply HomeChest so i can grab mats!`);
+      }
+      if (totalBlocks < 1) return;
+    }
+
+    // 2. If blocks are in backpack, pull a stack into hotbar automatically!
+    if (hotbarBlocks === 0 && totalBlocks > 0) {
+      await this.bot.ensureHotbarHasBuildingBlock();
+    }
+
+    // 3. Travel back to Steve's base site if we're far away
+    const distToBase = Math.hypot(this.bot.position.x - (base.origin.x + 3), this.bot.position.z - (base.origin.z + 3));
+    if (distToBase > 10) {
+      await this.bot.travelTo({ x: base.origin.x + 3, z: base.origin.z + 3, stopRadius: 3.5, sprint: true, maxDurationMs: 28000 });
+      return;
+    }
+
+    // 4. Pick best hotbar block for current step and place it!
+    const inv = this.bot.getInventory();
+    const step = bp.blocks[base.cursor];
+    const preferredRegex =
+      step?.tag === 'trim'
+        ? /spruce_log|oak_log|dark_oak_log|birch_log|log|spruce_planks|planks/
+        : step?.tag === 'wood'
+          ? /spruce_planks|oak_planks|birch_planks|planks|spruce_log|oak_log|log/
+          : /cobblestone|stone_bricks|stone|cobbled_deepslate|spruce_planks|planks|dirt/;
+    const blockSlot =
+      inv.hotbar.find((i) => preferredRegex.test(i.name)) ||
+      inv.hotbar.find(
+        (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood/.test(i.name)
+      );
+    if (!blockSlot) return;
+
+    const refBlockPos = { x: base.origin.x + step.dx, y: base.origin.y - 1 + step.dy, z: base.origin.z + step.dz };
+    const dist = Math.hypot(this.bot.position.x - (refBlockPos.x + 0.5), this.bot.position.z - (refBlockPos.z + 0.5));
+    if (dist > 3.8 || dist < 1.1) {
+      const standX = refBlockPos.x + (step.dx < 3 ? -1.8 : 1.8);
+      const standZ = refBlockPos.z + (step.dz < 3 ? -1.8 : 1.8);
+      await this.bot.walkTo({ x: standX, z: standZ, stopRadius: 1.5, maxDurationMs: 3200 });
+    }
+
+    try {
+      const res = await this.bot.placeBlock({
+        x: refBlockPos.x,
+        y: refBlockPos.y,
+        z: refBlockPos.z,
+        face: 'up',
+        slot: blockSlot.slot,
+      });
+      const nextCursor = base.cursor + 1;
+      this.rules.setSteveBase({ ...base, cursor: nextCursor, completed: nextCursor >= bp.blocks.length });
+      this.log(`SteveBase [${nextCursor}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`);
+      if (nextCursor === 1) {
+        this.say(`laying the first blocks of my own survival base at (${base.origin.x},${base.origin.y},${base.origin.z})!!`, { allowDuplicate: true });
+      } else if (nextCursor % 20 === 0 && nextCursor < bp.blocks.length) {
+        this.say(`my base is coming along!! ${nextCursor}/${bp.blocks.length} blocks placed so far!`, { allowDuplicate: true });
+      }
+    } catch (err) {
+      this.log(`SteveBase step skipped: ${err?.message || err}`);
+      this.rules.setSteveBase({ ...base, cursor: base.cursor + 1 });
+    }
   }
 
   async doFreeRoamStep(owner, leashRadius = 24) {
@@ -882,7 +1126,56 @@ export class SteveBrain {
 
     try {
       if (cmd === 'help') {
-        this.say('cmds: !mode, !objective, !setchest, !store, !eat, !blueprint, !buildhere, !quest, !quip, !idea, !protect, !buildzone, !goals, !inv');
+        this.say('cmds: !mybase, !setsupply, !restock, !setchest, !store, !objective, !mode, !eat, !blueprint, !quest, !protect, !buildzone, !inv');
+      } else if (cmd === 'setsupply' || cmd === 'homechest' || cmd === 'supply') {
+        const name = arg1 && isNaN(Number(arg1)) ? arg1 : `HomeSupply${(this.rules.data.supplyChests?.length || 0) + 1}`;
+        const coordOffset = arg1 && isNaN(Number(arg1)) ? 2 : 1;
+        const cx = Number(parts[coordOffset]);
+        const cy = Number(parts[coordOffset + 1]);
+        const cz = Number(parts[coordOffset + 2]);
+        if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz)) {
+          const saved = this.rules.addSupplyChest({ name, x: cx, y: cy, z: cz, dimension: this.bot.dimension });
+          this.say(`saved Homebase supply chest "${saved.name}" at (${saved.x}, ${saved.y}, ${saved.z})! ill grab cobble/wood from it for my base!`, { allowDuplicate: true });
+        } else {
+          this.say(`walking over to scan for a supply chest next to ${sender}...`, { allowDuplicate: true });
+          const found = await this.bot.findAdjacentChest(refPos);
+          if (found) {
+            const saved = this.rules.addSupplyChest({ name, x: found.x, y: found.y, z: found.z, dimension: this.bot.dimension });
+            this.say(`locked in supply chest "${saved.name}" at (${saved.x}, ${saved.y}, ${saved.z})! type !restock or !mybase anytime!`, { allowDuplicate: true });
+          } else {
+            this.say(`couldnt detect a chest beside u - stand next to a Homebase chest & retry !setsupply, or use coords: !setsupply HomeChest X Y Z`, { allowDuplicate: true });
+          }
+        }
+      } else if (cmd === 'restock' || cmd === 'take' || cmd === 'getmats') {
+        const res = await this.doRestockStep({ announce: false, itemFilter: arg1 || null, maxStacks: 6 });
+        if (res.taken > 0) {
+          const summary = res.items.slice(0, 4).map((i) => `${i.count}x ${i.name}`).join(', ');
+          this.say(`raided ${res.chest?.name || 'supply chest'} for ${summary}! ready to build!`, { allowDuplicate: true });
+        } else {
+          this.say(res.reason || 'couldnt find matching mats in the supply chest!', { allowDuplicate: true });
+        }
+      } else if (cmd === 'mybase' || cmd === 'buildbase' || cmd === 'ownbase') {
+        if (arg1 === 'status') {
+          const b = this.rules.getSteveBase();
+          const total = BLUEPRINTS.steve_base.blocks.length;
+          this.say(b ? `my base at (${b.origin.x},${b.origin.y},${b.origin.z}): ${b.cursor}/${total} blocks (${b.completed ? 'DONE!' : 'in progress'})` : 'no base site picked yet - type !mybase to start!');
+        } else if (arg1 === 'here') {
+          const feetOrigin = { x: Math.floor(refPos.x), y: Math.floor(refPos.y - 1.62), z: Math.floor(refPos.z) };
+          const b = this.ensureOwnBaseSite(feetOrigin);
+          this.mode = 'mybase';
+          this.say(`bet!! building my OWN survival base right here at (${b.origin.x},${b.origin.y},${b.origin.z})!`, { allowDuplicate: true });
+        } else if (arg1 === 'reset') {
+          this.rules.setSteveBase(null);
+          this.say('reset my personal base tracker! type !mybase or !mybase here to start fresh!', { allowDuplicate: true });
+        } else {
+          const b = this.ensureOwnBaseSite();
+          if (!b) {
+            this.say('set an approved plains build zone first with !buildzone, then run !mybase!', { allowDuplicate: true });
+          } else {
+            this.mode = 'mybase';
+            this.say(`on it!! working on my own base at (${b.origin.x},${b.origin.y},${b.origin.z}) (${b.cursor}/${BLUEPRINTS.steve_base.blocks.length} blocks)!`, { allowDuplicate: true });
+          }
+        }
       } else if (cmd === 'setchest' || cmd === 'chest') {
         const name = arg1 && isNaN(Number(arg1)) ? arg1 : `LootChest${(this.rules.data.storageChests?.length || 0) + 1}`;
         const coordOffset = arg1 && isNaN(Number(arg1)) ? 2 : 1;
@@ -903,13 +1196,11 @@ export class SteveBrain {
           }
         }
       } else if (cmd === 'chests') {
-        const list = this.rules.data.storageChests || [];
-        if (!list.length) {
-          this.say('no storage chests saved yet! stand by a chest and type !setchest [name]', { allowDuplicate: true });
-        } else {
-          const text = list.map((c) => `${c.name}(${c.x},${c.y},${c.z})`).join(', ');
-          this.say(`saved chests: ${text.slice(0, 140)}`, { allowDuplicate: true });
-        }
+        const storage = this.rules.data.storageChests || [];
+        const supply = this.rules.data.supplyChests || [];
+        const sTxt = storage.map((c) => `${c.name}(${c.x},${c.y},${c.z})`).join(', ') || 'none';
+        const pTxt = supply.map((c) => `${c.name}(${c.x},${c.y},${c.z})`).join(', ') || 'none';
+        this.say(`storage:[${sTxt.slice(0, 65)}] | supply:[${pTxt.slice(0, 65)}]`, { allowDuplicate: true });
       } else if (cmd === 'store' || cmd === 'stash' || cmd === 'deposit') {
         const res = await this.doStoreLootStep({ announce: false, keepBuildBlocks: arg1 !== 'all' });
         if (res.deposited > 0) {
@@ -919,7 +1210,7 @@ export class SteveBrain {
           this.say(res.reason || 'nothing extra to stash right now!', { allowDuplicate: true });
         }
       } else if (cmd === 'objective' || cmd === 'obj') {
-        if (arg1 && ['collect', 'build', 'store_loot', 'store', 'guard', 'scout', 'freeroam', 'follow', 'party'].includes(arg1.toLowerCase())) {
+        if (arg1 && ['mybase', 'restock', 'collect', 'build', 'store_loot', 'store', 'guard', 'scout', 'freeroam', 'follow', 'party'].includes(arg1.toLowerCase())) {
           const objMode = arg1.toLowerCase() === 'store' ? 'store_loot' : arg1.toLowerCase();
           this.mode = 'casual';
           this.setCasualObjective(objMode, { title: `Manual objective: ${objMode}`, durationMs: 80000, announce: true });
@@ -1056,6 +1347,8 @@ export class SteveBrain {
     const wildWoodCheck = this.rules.isSafeForWildWoodHarvest(status.position);
     const stashable = this.bot.getStashableSlots({ keepBuildBlocks: true });
     const nearestChest = this.rules.getNearestChest(status.position, 64);
+    const nearestSupplyChest = this.rules.getNearestSupplyChest(status.position, 260);
+    const steveBase = this.rules.getSteveBase();
     return {
       gamertag: status.gamertag,
       realmName: this.rules.data.realmName,
@@ -1072,6 +1365,8 @@ export class SteveBrain {
       safeForWildWoodHarvest: wildWoodCheck.safe,
       approvedBuildZones: this.rules.data.approvedBuildZones.map((z) => z.name),
       nearestStorageChest: nearestChest,
+      nearestSupplyChest,
+      steveBase,
       stashableExcessStacks: stashable.length,
       activeBlueprint: { id: bp.id, name: bp.name, vibe: bp.vibe, progress: `${this.buildCursor}/${bp.blocks.length}` },
       blueprintCatalog: listBlueprints().map((b) => b.id),
@@ -1141,7 +1436,7 @@ export class SteveBrain {
       if (provider.mode === 'gemini') {
         const decision = await this.askGemini(provider, prompt);
         const pickedObj = decision.objective || decision.mode;
-        if (this.mode === 'casual' && pickedObj && ['collect', 'build', 'store_loot', 'guard', 'scout', 'freeroam', 'follow'].includes(pickedObj)) {
+        if (this.mode === 'casual' && pickedObj && ['mybase', 'restock', 'collect', 'build', 'store_loot', 'guard', 'scout', 'freeroam', 'follow'].includes(pickedObj)) {
           this.setCasualObjective(pickedObj, {
             title: decision.thought || `AI-chosen ${pickedObj}`,
             reason: 'Chosen by Gemini brain on casual tick',
@@ -1293,6 +1588,9 @@ export class SteveBrain {
           break;
         case 'store_loot':
           await this.doStoreLootStep({ announce: false });
+          break;
+        case 'restock':
+          await this.doRestockStep({ announce: false });
           break;
         default:
           break;
