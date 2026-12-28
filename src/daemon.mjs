@@ -38,6 +38,7 @@ const bot = new BedrockRealmBot({
   rules,
   onChat: (entry) => brain?.onIncomingChat(entry),
   onHealthChange: (prev, next) => brain?.onHealthDrop(prev, next),
+  onRespawn: (info) => brain?.onRespawned(info),
   onLog: (msg) => console.log(`[${new Date().toISOString()}] ${msg}`),
 });
 
