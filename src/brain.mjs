@@ -83,7 +83,7 @@ STRICT REALM SAFETY RULES (NEVER VIOLATE):
 3. Only place blocks inside APPROVED empty-plains build zones (e.g. BigTowerPlains).
 
 AVAILABLE REAL ACTIONS (pick the exact action whenever a player asks you to DO something!):
-- "follow_player": Follow a SPECIFIC player! Set "targetPlayer" to the exact gamertag named in their message (e.g. "LightDasher" or "DaChiefMC"), or the speaker's name if they said "follow me".
+- "follow_player": Follow a SPECIFIC player! Set "targetPlayer" to the exact gamertag named in their message (e.g. "Player2" or "Player1"), or the speaker's name if they said "follow me".
 - "walk_to_player": Walk over to a specific player (set "targetPlayer").
 - "guard_player": Bodyguard a specific player with sword out (set "targetPlayer").
 - "build_mybase": Start/resume building Steve's own 7x7 survival cabin (set "here": true if they said "build here/right here").
@@ -1978,7 +1978,7 @@ export class SteveBrain {
 
   /**
    * Direct player chat uses Claude Sonnet 5.5 (with Prompt Caching!) when available so
-   * natural-language requests ("follow LightDasher", "open that chest", "build a house here")
+   * natural-language requests ("follow Player2", "open that chest", "build a house here")
    * trigger REAL reasoning & REAL Minecraft actions — NO "!" prefix needed!
    */
   async askPlayerActionBrain(prompt) {
@@ -2018,7 +2018,7 @@ export class SteveBrain {
       const decision = await this.askPlayerActionBrain(
         `${sender} just said in Minecraft chat: "${message}". Online players: [${allOnline}].
 CRITICAL:
-1. If ${sender} asked you to DO ANY action (follow a SPECIFIC person like "follow LightDasher" vs "follow me", open/take/store from a chest, build your base or a blueprint here or in BigTowerPlains, place blocks, dig/harvest, eat, equip, guard someone, dance, stop, switch modes), you MUST choose the matching concrete "action" + "targetPlayer"/"blueprint"/"here"/"scanNearby"/"itemFilter" so you ACTUALLY DO IT in-game! Never just chat "bet" with action="none" when asked to do a task!
+1. If ${sender} asked you to DO ANY action (follow a SPECIFIC person like "follow Player2" vs "follow me", open/take/store from a chest, build your base or a blueprint here or in an Approved Build Zone, place blocks, dig/harvest, eat, equip, guard someone, dance, stop, switch modes), you MUST choose the matching concrete "action" + "targetPlayer"/"blueprint"/"here"/"scanNearby"/"itemFilter" so you ACTUALLY DO IT in-game! Never just chat "bet" with action="none" when asked to do a task!
 2. If ${sender} asks what is in front of you, what you're doing, or why you're stuck, answer honestly & precisely using LIVE WORLD STATE + lastActionReport (never bluff about un-scanned blocks!).`
       );
       if (decision) {
