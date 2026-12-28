@@ -316,13 +316,26 @@ export class SteveBrain {
   }
 
   onHealthDrop(prev, next) {
-    if (this.bot.state !== 'spawned' || Date.now() - this.lastDamageQuipAt < 12000) return;
+    if (this.bot.state !== 'spawned' || next <= 0 || Date.now() - this.lastDamageQuipAt < 12000) return;
     this.lastDamageQuipAt = Date.now();
     this.bot.equipBest('sword');
     const lines = [
       `OW bruh who just smacked me?! down to ${Math.round(next)} hp`,
       `yo im getting jumped out here!! ${Math.round(next)}/20 hp!`,
       `oof took a hit (${Math.round(next)} hp) - sword out, swinging back!`,
+    ];
+    this.say(randomPick(lines), { allowDuplicate: true });
+  }
+
+  onRespawned({ position, health } = {}) {
+    if (this.bot.state !== 'spawned') return;
+    this.currentObjective = null;
+    this.lastActiveActionAt = Date.now();
+    const coords = position ? `(${Math.round(position.x)}, ${Math.round(position.y)}, ${Math.round(position.z)})` : 'spawn';
+    const lines = [
+      `oof i just got sent to the respawn screen lol... IM BACK at ${coords} with ${Math.round(health ?? 20)} hp lets go!`,
+      `bruh that death did NOT count!! respawned at ${coords} full hp, time to get my grind back on!`,
+      `respawned at ${coords}!! ok round 2, no more taking Ls fr`,
     ];
     this.say(randomPick(lines), { allowDuplicate: true });
   }
@@ -377,6 +390,15 @@ export class SteveBrain {
     this.behaviorBusy = true;
     this.behaviorBusySince = Date.now();
     try {
+      // Auto-respawn immediately whenever dead (hp <= 0) — even if we joined while already dead!
+      if (this.bot.isDead || (this.bot.health != null && this.bot.health <= 0)) {
+        this.bot.isDead = true;
+        if (Date.now() - this.bot.lastRespawnAttemptAt > 3500) {
+          this.bot.respawn();
+        }
+        return;
+      }
+
       if (Date.now() - this.lastHeartbeatLogAt > 25000) {
         this.lastHeartbeatLogAt = Date.now();
         const pos = this.bot.position;
@@ -1456,6 +1478,9 @@ export class SteveBrain {
         } else {
           this.startQuest(arg1, { announce: true });
         }
+      } else if (cmd === 'respawn') {
+        this.bot.respawn();
+        this.say('hitting respawn right now!!', { allowDuplicate: true });
       } else if (cmd === 'eat' || cmd === 'heal' || cmd === 'cake') {
         const res = await this.bot.eatAnyAvailableFood();
         if (res.ate) {
