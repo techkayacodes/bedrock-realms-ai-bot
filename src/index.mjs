@@ -43,7 +43,7 @@ brain = new SteveBrain(bot, rules);
 
 const server = new McpServer({
   name: 'bedrock-realms-mcp',
-  version: '3.2.0',
+  version: '3.4.0',
 });
 
 function ok(data) {
@@ -286,6 +286,78 @@ server.tool(
   async ({ keepBuildBlocks }) => {
     try {
       return ok(await brain.doStoreLootStep({ announce: true, keepBuildBlocks: keepBuildBlocks ?? true }));
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_set_supply_chest',
+  'Register a Supply Chest (including chests inside Homebase!) that Steve is allowed to open and withdraw building materials, wood, tools, and food from without breaking any blocks.',
+  {
+    name: z.string().optional().describe('Friendly name for the supply chest (e.g. HomeSupplyChest)'),
+    player: z.string().optional().describe('Optional nearby player name to scan around for an adjacent chest'),
+    x: z.number().optional().describe('Optional exact chest X coordinate'),
+    y: z.number().optional().describe('Optional exact chest Y coordinate'),
+    z: z.number().optional().describe('Optional exact chest Z coordinate'),
+  },
+  async ({ name, player, x, y, z: zCoord }) => {
+    try {
+      const chestName = name || `HomeSupply${(rules.data.supplyChests?.length || 0) + 1}`;
+      if (x != null && y != null && zCoord != null) {
+        return ok(rules.addSupplyChest({ name: chestName, x, y, z: zCoord, dimension: bot.dimension }));
+      }
+      const p = player ? bot.findPlayer(player) : null;
+      const found = await bot.findAdjacentChest(p?.position || bot.position);
+      if (!found) {
+        return fail(new Error('No chest detected within 2 blocks. Stand beside a chest or pass explicit x, y, z coordinates.'));
+      }
+      return ok(rules.addSupplyChest({ name: chestName, x: found.x, y: found.y, z: found.z, dimension: bot.dimension }));
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_restock_from_chest',
+  'Walk to the nearest registered Supply Chest (even back at Homebase!) and withdraw building blocks, wood, food, and tools for Steve to build his own base.',
+  {
+    itemFilter: z.string().optional().describe('Optional partial item name filter (e.g. cobblestone, spruce, bread)'),
+    maxStacks: z.number().int().min(1).max(16).optional().describe('Maximum stacks to take (default 6)'),
+  },
+  async ({ itemFilter, maxStacks }) => {
+    try {
+      return ok(await brain.doRestockStep({ announce: true, itemFilter: itemFilter || null, maxStacks: maxStacks ?? 6 }));
+    } catch (err) {
+      return fail(err);
+    }
+  }
+);
+
+server.tool(
+  'minecraft_build_own_base',
+  'Start, inspect, relocate, or reset Steve personal 7x7 survival base (steve_base) inside an Approved Build Zone. Steve automatically restocks mats from Homebase supply chests when low!',
+  {
+    action: z.enum(['start', 'status', 'relocate', 'reset']).describe('Action for Steve personal base'),
+    x: z.number().optional().describe('Optional custom X origin when action="relocate"'),
+    y: z.number().optional().describe('Optional custom Y origin when action="relocate"'),
+    z: z.number().optional().describe('Optional custom Z origin when action="relocate"'),
+  },
+  async ({ action, x, y, z: zCoord }) => {
+    try {
+      if (action === 'status') return ok(rules.getSteveBase());
+      if (action === 'reset') return ok(rules.setSteveBase(null));
+      if (action === 'relocate' && x != null && y != null && zCoord != null) {
+        const b = brain.ensureOwnBaseSite({ x, y, z: zCoord });
+        brain.mode = 'mybase';
+        return ok(b);
+      }
+      const b = brain.ensureOwnBaseSite();
+      if (!b) return fail(new Error('No Approved Build Zone set yet. Create one with minecraft_add_build_zone first!'));
+      brain.mode = 'mybase';
+      return ok(b);
     } catch (err) {
       return fail(err);
     }
