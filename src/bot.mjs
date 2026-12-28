@@ -39,6 +39,20 @@ const EMPTY_ITEM = {
   extra: { has_nbt: false, can_place_on: [], can_destroy: [] },
 };
 
+const EDIBLE_FOOD_REGEX = /:(cooked_beef|beef|cooked_porkchop|porkchop|cooked_chicken|chicken|cooked_mutton|mutton|cooked_rabbit|rabbit|cooked_cod|cod|cooked_salmon|salmon|bread|apple|golden_apple|enchanted_golden_apple|golden_carrot|carrot|baked_potato|potato|pumpkin_pie|cookie|melon_slice|sweet_berries|glow_berries|beetroot|beetroot_soup|mushroom_stew|rabbit_stew|suspicious_stew|dried_kelp|honey_bottle|rotten_flesh|spider_eye|tropical_fish|chorus_fruit)$/;
+
+export function sanitizeMinecraftAscii(text) {
+  return String(text || '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u2026/g, '...')
+    // Strip ALL non-ASCII (emojis, variation selectors, fancy symbols) so Bedrock stays in classic Mojangles font!
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function toNumber(v, fallback = 0) {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
@@ -116,9 +130,12 @@ export class BedrockRealmBot {
     this.playersByUuid = new Map();
     this.playersByRuntimeId = new Map();
     this.entitiesByRuntimeId = new Map(); // mobs & dropped items
+    // Pending command & consume resolvers
     this.chatLog = [];
     this.commandOutputs = [];
     this.pendingCommandResolvers = [];
+    this.pendingConsumeResolvers = [];
+    this.knownCakePositions = new Map(); // "x,y,z" -> { x, y, z, runtimeId }
   }
 
   createAuthflow() {
@@ -424,6 +441,13 @@ export class BedrockRealmBot {
             const firstKey = this.knownBlockRuntimeIds.keys().next().value;
             this.knownBlockRuntimeIds.delete(firstKey);
           }
+        }
+      });
+
+      client.on('completed_using_item', (packet) => {
+        while (this.pendingConsumeResolvers.length) {
+          const resolve = this.pendingConsumeResolvers.shift();
+          resolve(packet);
         }
       });
 
@@ -1162,17 +1186,19 @@ export class BedrockRealmBot {
 
   sendChat(message) {
     this.ensureSpawned();
+    const clean = sanitizeMinecraftAscii(message).slice(0, 220);
+    if (!clean) return { sent: false, message: '' };
     this.client.queue('text', {
       needs_translation: false,
       category: 'authored',
       type: 'chat',
       source_name: this.profile?.name || this.client.username || this.configuredUsername,
-      message: String(message),
+      message: clean,
       xuid: String(this.profile?.xuid ?? ''),
       platform_chat_id: '',
       has_filtered_message: false,
     });
-    return { sent: true, message: String(message) };
+    return { sent: true, message: clean };
   }
 
   readChat(limit = 20) {
@@ -1427,6 +1453,305 @@ export class BedrockRealmBot {
     }
     this.swingArm('main_hand');
     return { spun: true };
+  }
+
+  findEdibleHotbarSlot() {
+    const inv = this.getInventory();
+    return inv.hotbar.find((i) => EDIBLE_FOOD_REGEX.test(i.name)) || null;
+  }
+
+  findCakeHotbarSlot() {
+    const inv = this.getInventory();
+    return inv.hotbar.find((i) => i.name.endsWith(':cake')) || null;
+  }
+
+  /**
+   * Select a harmless non-placeable hotbar slot (empty slot, map, or tool/sword)
+   * so right-clicking a placed cake eats a slice instead of accidentally placing a block!
+   */
+  selectSafeInteractSlot() {
+    for (let s = 0; s < 9; s++) {
+      const item = this.inventorySlots[s];
+      if (!item || !item.network_id) {
+        this.selectHotbarSlot(s);
+        return s;
+      }
+    }
+    for (let s = 0; s < 9; s++) {
+      const item = this.inventorySlots[s];
+      if (item && !item.block_runtime_id) {
+        this.selectHotbarSlot(s);
+        return s;
+      }
+    }
+    return this.selectedHotbarSlot;
+  }
+
+  /**
+   * Eat a normal hand-held food item (steak, bread, apple, pie, etc.) from the hotbar
+   * using Bedrock 1.26.x item_use (click_air) -> completed_using_item -> item_release.
+   */
+  async eatHandFood({ maxBites = 4 } = {}) {
+    this.ensureSpawned();
+    if (this.hunger != null && this.hunger >= 20) {
+      return { ate: false, reason: 'Already at full hunger (20/20).', hunger: this.hunger, health: this.health };
+    }
+    let bites = 0;
+    let lastFood = null;
+
+    for (let i = 0; i < maxBites; i++) {
+      if (this.hunger != null && this.hunger >= 20) break;
+      const foodSlot = this.findEdibleHotbarSlot();
+      if (!foodSlot) break;
+
+      lastFood = foodSlot.name;
+      this.selectHotbarSlot(foodSlot.slot);
+      await new Promise((r) => setTimeout(r, 80));
+
+      const heldRaw = this.inventorySlots[foodSlot.slot] || EMPTY_ITEM;
+      const hungerBefore = this.hunger;
+
+      const completedPromise = new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          const idx = this.pendingConsumeResolvers.indexOf(onDone);
+          if (idx >= 0) this.pendingConsumeResolvers.splice(idx, 1);
+          resolve(null);
+        }, 2400);
+        const onDone = (pkt) => {
+          clearTimeout(timer);
+          resolve(pkt);
+        };
+        this.pendingConsumeResolvers.push(onDone);
+      });
+
+      this.client.queue('inventory_transaction', {
+        transaction: {
+          legacy: { legacy_request_id: 0 },
+          transaction_type: 'item_use',
+          actions: [],
+          transaction_data: {
+            action_type: 'click_air',
+            trigger_type: 'unknown',
+            block_position: { x: 0, y: 0, z: 0 },
+            face: 255,
+            hotbar_slot: foodSlot.slot,
+            hand: 'main_hand',
+            held_item: heldRaw,
+            player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+            click_pos: { x: 0, y: 0, z: 0 },
+            block_runtime_id: 0,
+            client_prediction: 'failure',
+            client_cooldown_state: 'off',
+          },
+        },
+      });
+
+      const completed = await completedPromise;
+
+      this.client.queue('inventory_transaction', {
+        transaction: {
+          legacy: { legacy_request_id: 0 },
+          transaction_type: 'item_release',
+          actions: [],
+          transaction_data: {
+            action_type: 'release',
+            hotbar_slot: foodSlot.slot,
+            held_item: this.inventorySlots[foodSlot.slot] || EMPTY_ITEM,
+            head_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+            hand: 'main_hand',
+          },
+        },
+      });
+
+      await new Promise((r) => setTimeout(r, 150));
+      if (completed || (this.hunger != null && hungerBefore != null && this.hunger > hungerBefore)) {
+        bites++;
+      } else {
+        break;
+      }
+    }
+
+    return {
+      ate: bites > 0,
+      bites,
+      food: lastFood,
+      hunger: this.hunger,
+      health: this.health,
+    };
+  }
+
+  /**
+   * Right-click a block at (x, y, z) with a harmless non-block slot to eat a placed cake slice.
+   * Returns true if hunger increased!
+   */
+  async tryClickCakeBlock(bx, by, bz) {
+    this.ensureSpawned();
+    if (this.moveControl.sneaking) {
+      this.setSneaking(false);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const safeSlot = this.selectSafeInteractSlot();
+    const heldRaw = this.inventorySlots[safeSlot] || EMPTY_ITEM;
+    const bp = { x: Math.floor(bx), y: Math.floor(by), z: Math.floor(bz) };
+    const bpKey = `${bp.x},${bp.y},${bp.z}`;
+    const hungerBefore = this.hunger ?? 0;
+
+    this.lookAt({ x: bp.x + 0.5, y: bp.y + 0.35, z: bp.z + 0.5 });
+
+    const clickOnce = async (refRuntimeId) => {
+      this.client.queue('player_action', {
+        runtime_entity_id: this.runtimeEntityId,
+        action: 'start_item_use_on',
+        position: bp,
+        result_position: { x: bp.x, y: bp.y + 1, z: bp.z },
+        face: 1,
+      });
+      this.client.queue('inventory_transaction', {
+        transaction: {
+          legacy: { legacy_request_id: 0 },
+          transaction_type: 'item_use',
+          actions: [],
+          transaction_data: {
+            action_type: 'click_block',
+            trigger_type: 'player_input',
+            block_position: bp,
+            face: 1,
+            hotbar_slot: safeSlot,
+            hand: 'main_hand',
+            held_item: heldRaw,
+            player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+            click_pos: { x: 0.5, y: 0.5, z: 0.5 },
+            block_runtime_id: refRuntimeId,
+            client_prediction: 'success',
+            client_cooldown_state: 'off',
+          },
+        },
+      });
+      this.swingArm('main_hand');
+      await new Promise((r) => setTimeout(r, 120));
+      this.client.queue('player_action', {
+        runtime_entity_id: this.runtimeEntityId,
+        action: 'stop_item_use_on',
+        position: { x: bp.x, y: bp.y + 1, z: bp.z },
+        result_position: { x: 0, y: 0, z: 0 },
+        face: 0,
+      });
+      await new Promise((r) => setTimeout(r, 110));
+    };
+
+    let rid = this.knownBlockRuntimeIds.get(bpKey) ?? 0;
+    await clickOnce(rid);
+    if ((this.hunger ?? 0) > hungerBefore) return true;
+
+    // Retry once if probe discovered a new block_runtime_id at bp
+    const discovered = this.knownBlockRuntimeIds.get(bpKey);
+    if (discovered != null && discovered !== rid) {
+      await clickOnce(discovered);
+      if ((this.hunger ?? 0) > hungerBefore) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Scan right at and around Steve's feet for placed cakes and eat slices until full (20/20)!
+   * If no placed cake is found nearby and Steve holds a cake in hotbar (and is in a safe build zone),
+   * places the cake beside his feet and eats it!
+   */
+  async eatNearbyOrHeldCake() {
+    this.ensureSpawned();
+    if (this.hunger != null && this.hunger >= 20) {
+      return { ate: false, reason: 'Already at full hunger (20/20).', hunger: this.hunger, health: this.health };
+    }
+
+    const fx = Math.floor(this.position.x);
+    const fy = Math.floor(this.position.y - 1.62);
+    const fz = Math.floor(this.position.z);
+
+    // Search closest blocks first: directly under/at feet, then radius 1..2
+    const candidates = [];
+    for (const dy of [0, -1, 1]) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          const dist2 = dx * dx + dz * dz + dy * dy * 2;
+          candidates.push({ x: fx + dx, y: fy + dy, z: fz + dz, dist2 });
+        }
+      }
+    }
+    candidates.sort((a, b) => a.dist2 - b.dist2);
+
+    let slicesEaten = 0;
+    let cakePos = null;
+
+    for (const c of candidates) {
+      if ((this.hunger ?? 0) >= 20) break;
+      const ate = await this.tryClickCakeBlock(c.x, c.y, c.z);
+      if (ate) {
+        cakePos = { x: c.x, y: c.y, z: c.z };
+        slicesEaten++;
+        // Keep eating slices from this exact cake until full or cake is gone!
+        for (let s = 0; s < 10 && (this.hunger ?? 0) < 20; s++) {
+          const more = await this.tryClickCakeBlock(c.x, c.y, c.z);
+          if (more) slicesEaten++;
+          else break;
+        }
+        if ((this.hunger ?? 0) >= 20) break;
+      }
+    }
+
+    // If still hungry and holding a cake in hotbar, place it safely beside feet (if allowed) and eat!
+    if ((this.hunger ?? 0) < 20) {
+      const cakeSlot = this.findCakeHotbarSlot();
+      if (cakeSlot) {
+        const placeTargets = [
+          { x: fx + 1, y: fy - 1, z: fz },
+          { x: fx - 1, y: fy - 1, z: fz },
+          { x: fx, y: fy - 1, z: fz + 1 },
+          { x: fx, y: fy - 1, z: fz - 1 },
+        ];
+        for (const t of placeTargets) {
+          try {
+            const placed = await this.placeBlock({ x: t.x, y: t.y, z: t.z, face: 'up', slot: cakeSlot.slot });
+            if (placed.placed) {
+              cakePos = placed.placedAt;
+              for (let s = 0; s < 10 && (this.hunger ?? 0) < 20; s++) {
+                const more = await this.tryClickCakeBlock(cakePos.x, cakePos.y, cakePos.z);
+                if (more) slicesEaten++;
+                else break;
+              }
+              break;
+            }
+          } catch {
+            // Respect Protected Zones / Build Zone rules silently if blocked
+          }
+        }
+      }
+    }
+
+    return {
+      ate: slicesEaten > 0,
+      slicesEaten,
+      cakePos,
+      hunger: this.hunger,
+      health: this.health,
+    };
+  }
+
+  /**
+   * Smart all-in-one eat helper: eats hand food first, then placed cakes / hotbar cakes!
+   */
+  async eatAnyAvailableFood() {
+    const handRes = await this.eatHandFood({ maxBites: 4 });
+    if ((this.hunger ?? 0) >= 20) return { method: 'hand_food', ...handRes };
+    const cakeRes = await this.eatNearbyOrHeldCake();
+    return {
+      method: cakeRes.ate ? 'cake' : handRes.ate ? 'hand_food' : 'none',
+      ate: handRes.ate || cakeRes.ate,
+      handBites: handRes.bites || 0,
+      cakeSlices: cakeRes.slicesEaten || 0,
+      cakePos: cakeRes.cakePos || null,
+      hunger: this.hunger,
+      health: this.health,
+    };
   }
 
   findPlayer(name) {
