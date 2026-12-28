@@ -1050,11 +1050,70 @@ export class SteveBrain {
   }
 
   /**
+   * Smart architectural block & interior furniture resolver for any blueprint step!
+   * - Places REAL crafting tables, furnaces, chests, beds, torches/lanterns, and glass in dedicated corner bays
+   *   (pulling them from backpack to hotbar automatically).
+   * - If an optional corner station/window isn't in inventory yet, cleanly leaves that dedicated corner space OPEN!
+   * - For walls/trim/wood, ALWAYS prefers stone bricks / cobblestone / planks / logs over dirt!
+   */
+  async resolveBlueprintBlockSlot(step) {
+    const tag = step?.tag || 'wall';
+    const furnitureMap = {
+      crafting_table: /:crafting_table$/,
+      furnace: /:(furnace|blast_furnace|smoker)$/,
+      chest: /:(chest|barrel)$/,
+      bed: /bed$/,
+      light: /:(torch|lantern|soul_lantern|glowstone|sea_lantern)$/,
+      glass: /:(glass|glass_pane)$/,
+    };
+
+    if (furnitureMap[tag]) {
+      const found = await this.bot.ensureHotbarHasMatchingItem(furnitureMap[tag]);
+      if (found.found) {
+        return { slot: found.slot, isFurniture: true, tag };
+      }
+      // Never fill a dedicated bed/furnace/chest/crafting/window space with stone or dirt!
+      if (step?.optional) {
+        return { skipOptional: true, tag };
+      }
+    }
+
+    const structuralOrder =
+      tag === 'trim'
+        ? [
+            /:(spruce_log|oak_log|dark_oak_log|birch_log|stripped_spruce_log|stripped_oak_log|log|log2)$/,
+            /:(spruce_planks|dark_oak_planks|oak_planks|planks)$/,
+            /:(stone_bricks|cobblestone|stone|deepslate_bricks|cobbled_deepslate)$/,
+          ]
+        : tag === 'wood'
+          ? [
+              /:(spruce_planks|oak_planks|birch_planks|dark_oak_planks|planks)$/,
+              /:(spruce_log|oak_log|birch_log|log|log2)$/,
+              /:(stone_bricks|cobblestone|stone|cobbled_deepslate)$/,
+            ]
+          : [
+              /:(stone_bricks|mossy_stone_bricks|cracked_stone_bricks|cobblestone|cobbled_deepslate|deepslate_bricks|stone|andesite|bricks)$/,
+              /:(spruce_planks|oak_planks|planks|spruce_log|oak_log|log)$/,
+            ];
+
+    for (const rx of structuralOrder) {
+      const found = await this.bot.ensureHotbarHasMatchingItem(rx);
+      if (found.found) return { slot: found.slot, isFurniture: false, tag };
+    }
+
+    // Absolute last resort: dirt only if literally zero stone/wood blocks exist anywhere in inventory!
+    const dirt = await this.bot.ensureHotbarHasMatchingItem(/:(dirt|grass_block)$/);
+    if (dirt.found) return { slot: dirt.slot, isFurniture: false, tag };
+
+    return { missing: true, tag };
+  }
+
+  /**
    * Autonomous multi-stage workflow for Steve building HIS OWN survival base:
    * 1. Pick/load his base plot inside an Approved Build Zone (never touching Homebase!)
-   * 2. If low on blocks -> scoop nearby drops OR walk to a Homebase Supply Chest to take cobble/wood!
-   * 3. Move backpack blocks into hotbar automatically as needed.
-   * 4. Build `steve_base` block-by-block, persisting progress to world-rules.json!
+   * 2. If low on blocks -> scoop nearby drops OR walk to a Homebase Supply Chest to take cobble/wood/stations!
+   * 3. Move backpack blocks & interior stations (crafting table, furnace, chest, bed, torches) into hotbar automatically!
+   * 4. Build `steve_base` block-by-block with 4 dedicated interior corner bays, persisting progress to world-rules.json!
    */
   async doOwnBaseStep(owner) {
     const base = this.ensureOwnBaseSite();
@@ -1131,39 +1190,35 @@ export class SteveBrain {
       return;
     }
 
-    // 4. Place a snappy burst of up to 4 consecutive blocks per tick (with uneven-ground y-1 retry!)
+    // 4. Place a snappy burst of up to 4 consecutive blocks/stations per tick (with furniture bays + uneven-ground retry!)
     let placedInBurst = 0;
     let placedRealCount = 0;
     let curBase = this.rules.getSteveBase() || base;
     for (let burst = 0; burst < 4 && curBase.cursor < bp.blocks.length; burst++) {
-      const inv = this.bot.getInventory();
       const step = bp.blocks[curBase.cursor];
-      const preferredRegex =
-        step?.tag === 'trim'
-          ? /spruce_log|oak_log|dark_oak_log|birch_log|log|spruce_planks|planks/
-          : step?.tag === 'wood'
-            ? /spruce_planks|oak_planks|birch_planks|planks|spruce_log|oak_log|log/
-            : /cobblestone|stone_bricks|stone|cobbled_deepslate|spruce_planks|planks|dirt/;
-      let blockSlot =
-        inv.hotbar.find((i) => preferredRegex.test(i.name)) ||
-        inv.hotbar.find(
-          (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood/.test(i.name)
-        );
-      if (!blockSlot) {
-        const moved = await this.bot.ensureHotbarHasBuildingBlock();
-        if (moved.moved) {
-          const inv2 = this.bot.getInventory();
-          blockSlot = inv2.hotbar.find((i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood/.test(i.name));
-        }
+      const pick = await this.resolveBlueprintBlockSlot(step);
+
+      // Cleanly leave dedicated corner bays (bed/furnace/crafting table/chest/window) OPEN if Steve doesn't have that station yet!
+      if (pick.skipOptional) {
+        const nextCursor = curBase.cursor + 1;
+        curBase = this.rules.setSteveBase({ ...curBase, cursor: nextCursor, completed: nextCursor >= bp.blocks.length });
+        this.log(`SteveBase [${nextCursor}/${bp.blocks.length}] reserved open corner bay for ${pick.tag} at (${curBase.origin.x + step.dx},${curBase.origin.y + step.dy},${curBase.origin.z + step.dz})`);
+        continue;
       }
-      if (!blockSlot) break;
+      if (pick.missing) break;
 
       const refBlockPos = { x: curBase.origin.x + step.dx, y: curBase.origin.y - 1 + step.dy, z: curBase.origin.z + step.dz };
       const dist = Math.hypot(this.bot.position.x - (refBlockPos.x + 0.5), this.bot.position.z - (refBlockPos.z + 0.5));
-      if (dist > 3.8 || dist < 1.1) {
-        const standX = refBlockPos.x + (step.dx < 3 ? -1.8 : 1.8);
-        const standZ = refBlockPos.z + (step.dz < 3 ? -1.8 : 1.8);
-        await this.bot.walkTo({ x: standX, z: standZ, stopRadius: 1.5, maxDurationMs: 2800 });
+      if (dist > 3.8 || dist < 1.35) {
+        // Stand cleanly outside the block's hitbox (~2.2 blocks away) so Bedrock never rejects for player collision!
+        const cx = curBase.origin.x + (bp.dimensions?.width || 7) / 2;
+        const cz = curBase.origin.z + (bp.dimensions?.depth || 7) / 2;
+        const outX = refBlockPos.x + 0.5 - cx || 1;
+        const outZ = refBlockPos.z + 0.5 - cz || 1;
+        const mag = Math.hypot(outX, outZ) || 1;
+        const standX = refBlockPos.x + 0.5 + (outX / mag) * 2.2;
+        const standZ = refBlockPos.z + 0.5 + (outZ / mag) * 2.2;
+        await this.bot.walkTo({ x: standX, z: standZ, stopRadius: 1.2, maxDurationMs: 2800 });
       }
 
       try {
@@ -1172,7 +1227,7 @@ export class SteveBrain {
           y: refBlockPos.y,
           z: refBlockPos.z,
           face: 'up',
-          slot: blockSlot.slot,
+          slot: pick.slot,
         });
         if (!res.placed && step.dy === 0) {
           try {
@@ -1181,7 +1236,7 @@ export class SteveBrain {
               y: refBlockPos.y - 1,
               z: refBlockPos.z,
               face: 'up',
-              slot: blockSlot.slot,
+              slot: pick.slot,
             });
           } catch { /* respect rules */ }
         }
@@ -1191,14 +1246,29 @@ export class SteveBrain {
         if (res.placed) {
           placedRealCount++;
           this.memory.bumpStat('blocksPlaced', 1);
+          // Auto-register any chest Steve places in his Storage Corner as his personal base chest!
+          if (pick.tag === 'chest') {
+            this.rules.addStorageChest({
+              name: 'SteveBaseChest',
+              x: res.placedAt.x,
+              y: res.placedAt.y,
+              z: res.placedAt.z,
+              dimension: this.bot.dimension,
+            });
+            this.memory.addJournalEntry(`Placed my own storage chest in the NE corner of my base at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z})!`, 'build');
+            this.say(`placed my own storage chest in the corner of my base at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z})!!`, { allowDuplicate: true });
+          } else if (pick.isFurniture) {
+            this.memory.addJournalEntry(`Furnished my base corner with a ${pick.tag} at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z})!`, 'build');
+            this.say(`just placed a ${pick.tag.replace('_', ' ')} in its dedicated corner of my base!`, { allowDuplicate: true });
+          }
         }
         this.lastActiveActionAt = Date.now();
-        this.lastActionReport = `SteveBase [${nextCursor}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`;
+        this.lastActionReport = `SteveBase [${nextCursor}/${bp.blocks.length}] (${pick.tag}) at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`;
         this.log(this.lastActionReport);
         if (nextCursor === 1) {
-          this.memory.addJournalEntry(`Started building my personal survival base at (${curBase.origin.x},${curBase.origin.y},${curBase.origin.z}).`, 'build');
-          this.say(`laying the first blocks of my own survival base at (${curBase.origin.x},${curBase.origin.y},${curBase.origin.z})!!`, { allowDuplicate: true });
-        } else if (nextCursor % 20 === 0 && nextCursor < bp.blocks.length) {
+          this.memory.addJournalEntry(`Started building my furnished 9x9 survival base at (${curBase.origin.x},${curBase.origin.y},${curBase.origin.z}) with dedicated crafting/furnace/chest/bed corners.`, 'build');
+          this.say(`laying the first blocks of my furnished survival base at (${curBase.origin.x},${curBase.origin.y},${curBase.origin.z})!!`, { allowDuplicate: true });
+        } else if (nextCursor % 25 === 0 && nextCursor < bp.blocks.length) {
           this.memory.addJournalEntry(`Reached ${nextCursor}/${bp.blocks.length} blocks on my survival base!`, 'build');
           this.memory.save(this.rules.getSummary());
           this.say(`my base is coming along!! ${nextCursor}/${bp.blocks.length} blocks placed so far!`, { allowDuplicate: true });
@@ -1461,31 +1531,16 @@ export class SteveBrain {
       return;
     }
 
-    // Place a snappy burst of up to 4 blocks per tick so blueprint building is visibly alive!
+    // Place a snappy burst of up to 4 blocks/stations per tick using smart material & furniture selection!
     for (let burst = 0; burst < 4 && this.buildCursor < bp.blocks.length; burst++) {
-      const inv = this.bot.getInventory();
       const step = bp.blocks[this.buildCursor];
-      const preferredRegex =
-        step?.tag === 'trim'
-          ? /spruce_log|oak_log|spruce_planks|planks|log/
-          : step?.tag === 'wood'
-            ? /spruce_planks|oak_planks|planks|spruce_log|oak_log|log/
-            : /stone_bricks|cobblestone|stone|spruce_planks|planks|dirt/;
-      let blockSlot =
-        inv.hotbar.find((i) => preferredRegex.test(i.name)) ||
-        inv.hotbar.find(
-          (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood|fence|torch|lantern|glass|wool/.test(i.name)
-        );
-      if (!blockSlot) {
-        const moved = await this.bot.ensureHotbarHasBuildingBlock();
-        if (moved.moved) {
-          const inv2 = this.bot.getInventory();
-          blockSlot = inv2.hotbar.find(
-            (i) => i.blockRuntimeId > 0 || /planks|cobblestone|stone|dirt|log|brick|wood|fence|torch|lantern|glass|wool/.test(i.name)
-          );
-        }
+      const pick = await this.resolveBlueprintBlockSlot(step);
+      if (pick.skipOptional) {
+        this.log(`Blueprint ${bp.id} [${this.buildCursor + 1}/${bp.blocks.length}] reserved open corner bay for ${pick.tag}`);
+        this.buildCursor += 1;
+        continue;
       }
-      if (!blockSlot) {
+      if (pick.missing) {
         const supplyChest = this.rules.getNearestSupplyChest(this.bot.position, 280, { includeStorageFallback: true });
         if (supplyChest && Date.now() - this.lastRestockAttemptAt > 45000) {
           await this.doRestockStep({ announce: true, maxStacks: 6 });
@@ -1505,10 +1560,18 @@ export class SteveBrain {
 
       const refBlockPos = { x: origin.x + step.dx, y: origin.y - 1 + step.dy, z: origin.z + step.dz };
       const dist = Math.hypot(this.bot.position.x - (refBlockPos.x + 0.5), this.bot.position.z - (refBlockPos.z + 0.5));
-      if (dist > 3.8 || dist < 1.1) {
-        const standX = refBlockPos.x + (step.dz === 0 ? 0 : -1.8);
-        const standZ = refBlockPos.z + (step.dz === 0 ? -2.2 : 2.2);
-        await this.bot.walkTo({ x: standX, z: standZ, stopRadius: 1.4, maxDurationMs: 2800 });
+      if (dist > 3.8 || dist < 1.35) {
+        const cx = origin.x + (bp.dimensions?.width || 7) / 2;
+        const cz = origin.z + (bp.dimensions?.depth || 5) / 2;
+        const outX = refBlockPos.x + 0.5 - cx || 1;
+        const outZ = refBlockPos.z + 0.5 - cz || 1;
+        const mag = Math.hypot(outX, outZ) || 1;
+        await this.bot.walkTo({
+          x: refBlockPos.x + 0.5 + (outX / mag) * 2.2,
+          z: refBlockPos.z + 0.5 + (outZ / mag) * 2.2,
+          stopRadius: 1.2,
+          maxDurationMs: 2800,
+        });
       }
       try {
         let res = await this.bot.placeBlock({
@@ -1516,7 +1579,7 @@ export class SteveBrain {
           y: refBlockPos.y,
           z: refBlockPos.z,
           face: 'up',
-          slot: blockSlot.slot,
+          slot: pick.slot,
         });
         if (!res.placed && step.dy === 0) {
           try {
@@ -1525,13 +1588,24 @@ export class SteveBrain {
               y: refBlockPos.y - 1,
               z: refBlockPos.z,
               face: 'up',
-              slot: blockSlot.slot,
+              slot: pick.slot,
             });
           } catch { /* respect rules */ }
         }
-        if (res.placed) this.memory.bumpStat('blocksPlaced', 1);
+        if (res.placed) {
+          this.memory.bumpStat('blocksPlaced', 1);
+          if (pick.tag === 'chest') {
+            this.rules.addStorageChest({
+              name: `${bp.id}_Chest`,
+              x: res.placedAt.x,
+              y: res.placedAt.y,
+              z: res.placedAt.z,
+              dimension: this.bot.dimension,
+            });
+          }
+        }
         this.lastActiveActionAt = Date.now();
-        this.lastActionReport = `Blueprint ${bp.id} [${this.buildCursor + 1}/${bp.blocks.length}] at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`;
+        this.lastActionReport = `Blueprint ${bp.id} [${this.buildCursor + 1}/${bp.blocks.length}] (${pick.tag}) at (${res.placedAt.x},${res.placedAt.y},${res.placedAt.z}) placed=${res.placed}`;
         this.log(this.lastActionReport);
         this.buildCursor += 1;
       } catch (err) {
