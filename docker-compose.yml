@@ -8,3 +8,4 @@ services:
     volumes:
       - ./auth-cache:/app/auth-cache
       - ./world-rules.json:/app/world-rules.json
+      - ./memory:/app/memory
