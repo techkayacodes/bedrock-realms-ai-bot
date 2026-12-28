@@ -441,7 +441,13 @@ export class BedrockRealmBot {
           }
         } else if (this.openContainer && String(packet.window_id) === String(this.openContainer.window_id)) {
           const items = packet.input || [];
-          this.openContainer.container_id = packet.container?.container_id || this.openContainer.container_id || 'container';
+          const incomingCid = packet.container?.container_id;
+          // Bedrock sends default 0 ('anvil_input') in inventory_content for regular chests — preserve 'container'!
+          if (incomingCid && incomingCid !== 'anvil_input') {
+            this.openContainer.container_id = incomingCid;
+          } else if (!this.openContainer.container_id || this.openContainer.container_id === 'anvil_input') {
+            this.openContainer.container_id = 'container';
+          }
           this.openContainer.slots = items.map((it) => (it?.network_id ? it : null));
           while (this.pendingContainerContentResolvers.length) {
             const resolve = this.pendingContainerContentResolvers.shift();
@@ -1898,12 +1904,16 @@ export class BedrockRealmBot {
       }
     }
 
-    // Optionally keep 1 stack of building blocks in hotbar so Steve can still build right away
+    // Optionally keep up to 3 stacks of building blocks in hotbar so Steve stays ready to build his own base!
     if (keepBuildBlocks) {
-      const builder = inv.hotbar.find(
-        (i) => !keepSlots.has(i.slot) && (i.blockRuntimeId > 0 || /stone_bricks|cobblestone|planks/.test(i.name))
-      );
-      if (builder) keepSlots.add(builder.slot);
+      let keptBlocks = 0;
+      for (const item of inv.hotbar) {
+        if (keptBlocks >= 3) break;
+        if (!keepSlots.has(item.slot) && (BUILDING_BLOCK_REGEX.test(item.name) || item.blockRuntimeId > 0)) {
+          keepSlots.add(item.slot);
+          keptBlocks++;
+        }
+      }
     }
 
     return all.filter((i) => !keepSlots.has(i.slot));
@@ -2193,7 +2203,7 @@ export class BedrockRealmBot {
     const depositedItems = [];
     try {
       const chestSlots = Array.isArray(opened.slots) ? opened.slots : new Array(27).fill(null);
-      const dstContainerId = opened.container_id || 'container';
+      const dstContainerId = opened.container_id && opened.container_id !== 'anvil_input' ? opened.container_id : 'container';
       this.log(`depositExcessToChest: opened "${chestPos.name || 'Chest'}" container_id=${dstContainerId} chestSlots=${chestSlots.length} stashable=${stashable.length}`);
 
       for (const item of stashable) {
@@ -2442,7 +2452,7 @@ export class BedrockRealmBot {
     const takenItems = [];
     try {
       const chestSlots = Array.isArray(opened.slots) ? opened.slots : [];
-      const srcContainerId = opened.container_id || 'container';
+      const srcContainerId = opened.container_id && opened.container_id !== 'anvil_input' ? opened.container_id : 'container';
       const nonEmptyInChest = chestSlots.filter((s) => s && s.network_id && s.count).length;
       this.log(`withdrawResourcesFromChest: opened (${cx},${cy},${cz}) container_id=${srcContainerId} nonEmptySlots=${nonEmptyInChest}`);
 
