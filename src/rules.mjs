@@ -13,6 +13,9 @@ export const DEFAULT_WORLD_RULES = {
   minWildWoodBufferBlocks: 25,
   allowedBuilds: [
     'steve_base',
+    'cozy_cabin',
+    'blacksmith_workshop',
+    'watchtower_keep',
     'brictora_autofarm',
     'brictora_autofarm_tier2',
     'sugarcane_autofarm',
