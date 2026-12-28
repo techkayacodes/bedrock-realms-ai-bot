@@ -130,12 +130,17 @@ export class BedrockRealmBot {
     this.playersByUuid = new Map();
     this.playersByRuntimeId = new Map();
     this.entitiesByRuntimeId = new Map(); // mobs & dropped items
-    // Pending command & consume resolvers
+    // Pending command, consume, container & stack-request resolvers
     this.chatLog = [];
     this.commandOutputs = [];
     this.pendingCommandResolvers = [];
     this.pendingConsumeResolvers = [];
     this.knownCakePositions = new Map(); // "x,y,z" -> { x, y, z, runtimeId }
+    this.nextStackRequestId = -1;
+    this.openContainer = null; // { window_id, window_type, coordinates, container_id, slots: [] }
+    this.pendingContainerOpenResolvers = [];
+    this.pendingContainerContentResolvers = [];
+    this.pendingStackResponseResolvers = new Map(); // requestId -> resolve
   }
 
   createAuthflow() {
@@ -421,6 +426,14 @@ export class BedrockRealmBot {
           for (let i = 0; i < items.length; i++) {
             this.inventorySlots[i] = items[i]?.network_id ? items[i] : null;
           }
+        } else if (this.openContainer && String(packet.window_id) === String(this.openContainer.window_id)) {
+          const items = packet.input || [];
+          this.openContainer.container_id = packet.container?.container_id || this.openContainer.container_id || 'container';
+          this.openContainer.slots = items.map((it) => (it?.network_id ? it : null));
+          while (this.pendingContainerContentResolvers.length) {
+            const resolve = this.pendingContainerContentResolvers.shift();
+            resolve(this.openContainer);
+          }
         }
       });
 
@@ -429,6 +442,42 @@ export class BedrockRealmBot {
           const slot = Number(packet.slot);
           if (slot >= 0 && slot < 64) {
             this.inventorySlots[slot] = packet.item?.network_id ? packet.item : null;
+          }
+        } else if (this.openContainer && String(packet.window_id) === String(this.openContainer.window_id)) {
+          const slot = Number(packet.slot);
+          if (slot >= 0 && slot < 128) {
+            this.openContainer.slots[slot] = packet.item?.network_id ? packet.item : null;
+          }
+        }
+      });
+
+      client.on('container_open', (packet) => {
+        this.openContainer = {
+          window_id: packet.window_id,
+          window_type: packet.window_type,
+          coordinates: packet.coordinates,
+          container_id: packet.window_type === 'container' ? 'container' : String(packet.window_type || 'container'),
+          slots: null,
+        };
+        while (this.pendingContainerOpenResolvers.length) {
+          const resolve = this.pendingContainerOpenResolvers.shift();
+          resolve(this.openContainer);
+        }
+      });
+
+      client.on('container_close', (packet) => {
+        if (this.openContainer && String(packet.window_id) === String(this.openContainer.window_id)) {
+          this.openContainer = null;
+        }
+      });
+
+      client.on('item_stack_response', (packet) => {
+        for (const resp of packet.responses || []) {
+          const rid = Number(resp.request_id);
+          const resolver = this.pendingStackResponseResolvers.get(rid);
+          if (resolver) {
+            this.pendingStackResponseResolvers.delete(rid);
+            resolver(resp);
           }
         }
       });
@@ -703,10 +752,19 @@ export class BedrockRealmBot {
     this.stopTickLoop();
     this.state = 'disconnected';
     this.client = null;
+    this.openContainer = null;
     while (this.pendingCommandResolvers.length) {
       const resolve = this.pendingCommandResolvers.shift();
       resolve({ successCount: 0, lines: ['Connection closed before command output arrived'] });
     }
+    while (this.pendingContainerOpenResolvers.length) {
+      this.pendingContainerOpenResolvers.shift()(null);
+    }
+    while (this.pendingContainerContentResolvers.length) {
+      this.pendingContainerContentResolvers.shift()(null);
+    }
+    for (const resolve of this.pendingStackResponseResolvers.values()) resolve(null);
+    this.pendingStackResponseResolvers.clear();
   }
 
   async disconnect() {
@@ -1756,6 +1814,355 @@ export class BedrockRealmBot {
       cakePos: cakeRes.cakePos || null,
       hunger: this.hunger,
       health: this.health,
+    };
+  }
+
+  /**
+   * Classify which inventory slots are safe to stash into a chest vs essential gear to keep.
+   * Keeps: best of each tool/weapon type, filled_map, edible food, cakes, and optionally 1 stack of build blocks.
+   */
+  getStashableSlots({ keepBuildBlocks = true } = {}) {
+    const inv = this.getInventory();
+    const all = [...inv.hotbar, ...inv.backpack];
+    const keepSlots = new Set();
+
+    // Always keep maps, edible food, cakes, totems, shields, torches/buckets
+    for (const item of all) {
+      if (
+        EDIBLE_FOOD_REGEX.test(item.name) ||
+        /:(filled_map|empty_map|cake|totem_of_undying|shield|water_bucket|bucket|torch|lantern)$/.test(item.name)
+      ) {
+        keepSlots.add(item.slot);
+      }
+    }
+
+    // Keep the single best tier of each tool/weapon type
+    const toolGroups = [
+      ['netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword', 'golden_sword'],
+      ['netherite_pickaxe', 'diamond_pickaxe', 'iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe', 'golden_pickaxe'],
+      ['netherite_axe', 'diamond_axe', 'iron_axe', 'stone_axe', 'wooden_axe', 'golden_axe'],
+      ['netherite_shovel', 'diamond_shovel', 'iron_shovel', 'stone_shovel', 'wooden_shovel', 'golden_shovel'],
+      ['netherite_hoe', 'diamond_hoe', 'iron_hoe', 'stone_hoe', 'wooden_hoe', 'golden_hoe'],
+    ];
+    for (const group of toolGroups) {
+      for (const name of group) {
+        const found = all.find((i) => i.name.endsWith(`:${name}`));
+        if (found) {
+          keepSlots.add(found.slot);
+          break;
+        }
+      }
+    }
+
+    // Optionally keep 1 stack of building blocks in hotbar so Steve can still build right away
+    if (keepBuildBlocks) {
+      const builder = inv.hotbar.find(
+        (i) => !keepSlots.has(i.slot) && (i.blockRuntimeId > 0 || /stone_bricks|cobblestone|planks/.test(i.name))
+      );
+      if (builder) keepSlots.add(builder.slot);
+    }
+
+    return all.filter((i) => !keepSlots.has(i.slot));
+  }
+
+  /**
+   * Attempt to open a container (chest / barrel) at (bx, by, bz) silently without arm-swing spam.
+   * Returns the opened container descriptor { window_id, window_type, container_id, slots } or null.
+   */
+  async openContainerAt(bx, by, bz, timeoutMs = 1500) {
+    this.ensureSpawned();
+    if (this.moveControl.sneaking) {
+      this.setSneaking(false);
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    if (this.openContainer) {
+      await this.closeOpenContainer();
+    }
+
+    const bp = { x: Math.floor(bx), y: Math.floor(by), z: Math.floor(bz) };
+    const bpKey = `${bp.x},${bp.y},${bp.z}`;
+    const safeSlot = this.selectSafeInteractSlot();
+    const heldRaw = this.inventorySlots[safeSlot] || EMPTY_ITEM;
+    this.lookAt({ x: bp.x + 0.5, y: bp.y + 0.5, z: bp.z + 0.5 });
+
+    const tryClickOpen = async (refRuntimeId) => {
+      const openPromise = new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          const idx = this.pendingContainerOpenResolvers.indexOf(onOpen);
+          if (idx >= 0) this.pendingContainerOpenResolvers.splice(idx, 1);
+          resolve(null);
+        }, timeoutMs);
+        const onOpen = (win) => {
+          clearTimeout(timer);
+          resolve(win);
+        };
+        this.pendingContainerOpenResolvers.push(onOpen);
+      });
+
+      this.client.queue('player_action', {
+        runtime_entity_id: this.runtimeEntityId,
+        action: 'start_item_use_on',
+        position: bp,
+        result_position: { x: bp.x, y: bp.y + 1, z: bp.z },
+        face: 1,
+      });
+      this.client.queue('inventory_transaction', {
+        transaction: {
+          legacy: { legacy_request_id: 0 },
+          transaction_type: 'item_use',
+          actions: [],
+          transaction_data: {
+            action_type: 'click_block',
+            trigger_type: 'player_input',
+            block_position: bp,
+            face: 1,
+            hotbar_slot: safeSlot,
+            hand: 'main_hand',
+            held_item: heldRaw,
+            player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+            click_pos: { x: 0.5, y: 0.5, z: 0.5 },
+            block_runtime_id: refRuntimeId,
+            client_prediction: 'success',
+            client_cooldown_state: 'off',
+          },
+        },
+      });
+      await new Promise((r) => setTimeout(r, 80));
+      this.client.queue('player_action', {
+        runtime_entity_id: this.runtimeEntityId,
+        action: 'stop_item_use_on',
+        position: { x: bp.x, y: bp.y + 1, z: bp.z },
+        result_position: { x: 0, y: 0, z: 0 },
+        face: 0,
+      });
+
+      return openPromise;
+    };
+
+    let rid = this.knownBlockRuntimeIds.get(bpKey) ?? 0;
+    let opened = await tryClickOpen(rid);
+    if (!opened) {
+      const discovered = this.knownBlockRuntimeIds.get(bpKey);
+      if (discovered != null && discovered !== rid) {
+        opened = await tryClickOpen(discovered);
+      }
+    }
+    if (!opened) return null;
+
+    // Wait briefly for inventory_content of the opened container if it hasn't arrived yet
+    if (!Array.isArray(opened.slots)) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          const idx = this.pendingContainerContentResolvers.indexOf(onContent);
+          if (idx >= 0) this.pendingContainerContentResolvers.splice(idx, 1);
+          resolve(null);
+        }, 1200);
+        const onContent = (win) => {
+          clearTimeout(timer);
+          resolve(win);
+        };
+        this.pendingContainerContentResolvers.push(onContent);
+      });
+    }
+    return this.openContainer;
+  }
+
+  async closeOpenContainer() {
+    if (!this.openContainer || !this.client) return;
+    const win = this.openContainer;
+    this.openContainer = null;
+    try {
+      this.client.queue('container_close', {
+        window_id: win.window_id,
+        window_type: win.window_type,
+        server: false,
+      });
+      await new Promise((r) => setTimeout(r, 120));
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Send a single Bedrock 1.26.70 item_stack_request `place` action and wait for item_stack_response.
+   */
+  async sendStackPlaceAction({ srcContainerId, srcSlot, srcStackId, dstContainerId, dstSlot, dstStackId, count }) {
+    const reqId = this.nextStackRequestId;
+    this.nextStackRequestId -= 2; // Bedrock requires odd negative request IDs (-1, -3, -5, ...)
+    const respPromise = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingStackResponseResolvers.delete(reqId);
+        resolve(null);
+      }, 1500);
+      this.pendingStackResponseResolvers.set(reqId, (resp) => {
+        clearTimeout(timer);
+        resolve(resp);
+      });
+    });
+
+    this.client.queue('item_stack_request', {
+      requests: [
+        {
+          request_id: reqId,
+          actions: [
+            {
+              type_id: 'place',
+              legacy_type_id: 1,
+              count: Math.max(1, Math.min(64, Number(count))),
+              source: {
+                slot_type: { container_id: srcContainerId, dynamic_container_id: undefined },
+                slot: Number(srcSlot),
+                stack_id: Number(srcStackId || 0),
+              },
+              destination: {
+                slot_type: { container_id: dstContainerId, dynamic_container_id: undefined },
+                slot: Number(dstSlot),
+                stack_id: Number(dstStackId || 0),
+              },
+            },
+          ],
+          custom_names: [],
+          cause: 'chat_public',
+        },
+      ],
+    });
+
+    return respPromise;
+  }
+
+  /**
+   * Scan the immediate 3x3x2 area around a center position (default: Steve's feet) to detect a real chest/barrel!
+   * Immediately closes the chest after detection and returns its exact coordinates.
+   */
+  async findAdjacentChest(centerPos = null) {
+    this.ensureSpawned();
+    const pos = centerPos || this.position;
+    const fx = Math.floor(pos.x);
+    const fy = Math.floor(pos.y - 1.62);
+    const fz = Math.floor(pos.z);
+
+    // Walk close to centerPos first if > 3 blocks away
+    if (Math.hypot(this.position.x - (fx + 0.5), this.position.z - (fz + 0.5)) > 3.0) {
+      await this.walkTo({ x: fx + 0.5, z: fz + 0.5, stopRadius: 2.2, maxDurationMs: 5000 });
+    }
+
+    const candidates = [];
+    for (const dy of [0, 1, -1]) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          const d2 = dx * dx + dz * dz + dy * dy * 2;
+          if (d2 > 5) continue;
+          candidates.push({ x: fx + dx, y: fy + dy, z: fz + dz, d2 });
+        }
+      }
+    }
+    candidates.sort((a, b) => a.d2 - b.d2);
+
+    for (const c of candidates) {
+      const opened = await this.openContainerAt(c.x, c.y, c.z, 350);
+      if (opened) {
+        const coords = opened.coordinates || { x: c.x, y: c.y, z: c.z };
+        await this.closeOpenContainer();
+        return { x: Math.floor(coords.x), y: Math.floor(coords.y), z: Math.floor(coords.z), windowType: opened.window_type };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Walk to a chest (registered or explicit coordinates), open it, and deposit excess collected items!
+   */
+  async depositExcessToChest(chestPos, { keepBuildBlocks = true, maxStacks = 12 } = {}) {
+    this.ensureSpawned();
+    const stashable = this.getStashableSlots({ keepBuildBlocks }).slice(0, maxStacks);
+    if (!stashable.length) {
+      return { deposited: 0, items: [], reason: 'No excess items to stash (keeping tools, food, map & build blocks).' };
+    }
+
+    const cx = Math.floor(chestPos.x);
+    const cy = Math.floor(chestPos.y);
+    const cz = Math.floor(chestPos.z);
+
+    // Walk within reach of the chest (stop at ~2.4 blocks so we don't stand on top of it)
+    const dist = Math.hypot(this.position.x - (cx + 0.5), this.position.z - (cz + 0.5));
+    if (dist > 3.4) {
+      this.followPlayer({ stop: true });
+      await this.walkTo({ x: cx + 0.5, z: cz + 0.5, stopRadius: 2.4, maxDurationMs: 12000 });
+    }
+
+    const opened = await this.openContainerAt(cx, cy, cz, 1800);
+    if (!opened) {
+      return {
+        deposited: 0,
+        items: [],
+        reason: `Could not open chest at (${cx}, ${cy}, ${cz}) — make sure a chest is there and within reach!`,
+      };
+    }
+
+    const depositedItems = [];
+    try {
+      const chestSlots = Array.isArray(opened.slots) ? opened.slots : new Array(27).fill(null);
+      const dstContainerId = opened.container_id || 'container';
+
+      for (const item of stashable) {
+        const rawSrc = this.inventorySlots[item.slot];
+        if (!rawSrc || !rawSrc.network_id || !rawSrc.count) continue;
+
+        // Find either a matching partial stack or an empty slot in the chest
+        let dstSlot = chestSlots.findIndex(
+          (s) => s && s.network_id === rawSrc.network_id && (s.metadata ?? 0) === (rawSrc.metadata ?? 0) && s.count + rawSrc.count <= 64
+        );
+        if (dstSlot < 0) {
+          dstSlot = chestSlots.findIndex((s) => !s || !s.network_id || !s.count);
+        }
+        if (dstSlot < 0) break; // chest is full!
+
+        const dstRaw = chestSlots[dstSlot];
+        const srcStackId = rawSrc.has_stack_id ? Number(rawSrc.stack_id) : 0;
+        const dstStackId = dstRaw?.has_stack_id ? Number(dstRaw.stack_id) : 0;
+
+        // Try combined `hotbar_and_inventory` first; fallback to `hotbar` / `inventory` if server rejects
+        let resp = await this.sendStackPlaceAction({
+          srcContainerId: 'hotbar_and_inventory',
+          srcSlot: item.slot,
+          srcStackId,
+          dstContainerId,
+          dstSlot,
+          dstStackId,
+          count: rawSrc.count,
+        });
+
+        if (!resp || resp.status !== 'ok') {
+          const fallbackContainer = item.slot < 9 ? 'hotbar' : 'inventory';
+          resp = await this.sendStackPlaceAction({
+            srcContainerId: fallbackContainer,
+            srcSlot: item.slot,
+            srcStackId,
+            dstContainerId,
+            dstSlot,
+            dstStackId,
+            count: rawSrc.count,
+          });
+        }
+
+        if (resp && resp.status === 'ok') {
+          depositedItems.push({ name: item.name.replace('minecraft:', ''), count: rawSrc.count });
+          // Update local snapshots immediately so next loop iteration doesn't reuse the same chest slot
+          chestSlots[dstSlot] = dstRaw
+            ? { ...dstRaw, count: dstRaw.count + rawSrc.count }
+            : { ...rawSrc };
+          this.inventorySlots[item.slot] = null;
+          await new Promise((r) => setTimeout(r, 90));
+        }
+      }
+    } finally {
+      await this.closeOpenContainer();
+    }
+
+    return {
+      deposited: depositedItems.length,
+      items: depositedItems,
+      chest: { x: cx, y: cy, z: cz, name: chestPos.name || 'Chest' },
     };
   }
 
