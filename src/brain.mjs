@@ -17,6 +17,7 @@ export const VALID_MODES = [
   'collect',
   'build',
   'mybase',
+  'mine',
   'casual',
   'guard',
   'party',
@@ -159,8 +160,9 @@ export class SteveBrain {
     this.mode = 'casual';
     this.followTarget = rules?.data?.ownerGamertag || 'Player1';
     this.lastActionReport = 'Just spawned and ready to act.';
-    this.casualActivity = 'freeroam';
+    this.casualActivity = 'standby';
     this.currentObjective = null; // { id, title, mode, reason, startedAt, expiresAt }
+    this.miningSession = null; // { origin, cursor, dx, dy, dz, axisLabel, blocksMinedTotal, blocksSinceCheck, checkEvery, awaitingConfirm, requestedBy }
     this.activeBlueprintId = 'steve_base';
     this.customBuildOrigin = null; // set via !buildhere <bp>
     this.activeQuestId = null;
@@ -376,6 +378,9 @@ export class SteveBrain {
       home: 'mybase',
       house: 'mybase',
       cabin: 'mybase',
+      mine: 'mine',
+      mining: 'mine',
+      dig: 'mine',
       casual: 'casual',
       auto: 'casual',
       freewill: 'casual',
@@ -423,7 +428,7 @@ export class SteveBrain {
         this.bot.followPlayer({ stop: true });
         this.roamAnchor = { ...this.bot.position };
         if (resolved === 'casual') {
-          this.casualActivity = 'freeroam';
+          this.casualActivity = 'standby';
           this.currentObjective = null;
           this.lastObjectiveSwitchAt = 0;
         }
@@ -517,8 +522,18 @@ export class SteveBrain {
     }, this.strategistIntervalMs);
 
     const p = this.getProviderConfig();
+    const fastLabel =
+      p.fastMode === 'gemini' ? p.geminiModel
+      : p.fastMode === 'anthropic' ? p.anthropicFastModel
+      : p.fastMode === 'openai' ? p.openaiFastModel
+      : p.ollamaModel || 'starter';
+    const stratLabel =
+      p.strategistMode === 'anthropic' ? p.anthropicStrategistModel
+      : p.strategistMode === 'openai' ? p.openaiStrategistModel
+      : p.strategistMode === 'gemini' ? p.geminiModel
+      : p.ollamaModel || 'starter';
     this.log(
-      `Brain started (fast: ${p.fastMode}/${p.geminiModel || p.anthropicFastModel}, strategist: ${p.strategistMode}/${p.anthropicStrategistModel || p.openaiStrategistModel || p.geminiModel}, mode: ${this.mode}, vault: ${this.memory.dir})`
+      `Brain started (fast: ${p.fastMode}/${fastLabel}, strategist: ${p.strategistMode}/${stratLabel}, mode: ${this.mode}, vault: ${this.memory.dir})`
     );
     // Run an initial Strategist review 18 seconds after spawn so Claude Sonnet kicks off a smart plan right away!
     setTimeout(() => {
@@ -640,7 +655,9 @@ export class SteveBrain {
 
       const posBefore = { ...this.bot.position };
 
-      if (effectiveMode === 'store_loot') {
+      if (effectiveMode === 'mine') {
+        await this.doMineStep(owner);
+      } else if (effectiveMode === 'store_loot') {
         await this.doStoreLootStep({ announce: true });
       } else if (effectiveMode === 'restock') {
         await this.doRestockStep({ announce: true });
@@ -654,7 +671,7 @@ export class SteveBrain {
           this.bot.followPlayer({ player: owner, stopRadius: 2.2 });
         }
       } else if (effectiveMode === 'freeroam') {
-        await this.doFreeRoamStep(owner, 24);
+        await this.doFreeRoamStep(owner, 12);
       } else if (effectiveMode === 'scout') {
         await this.doScoutStep(owner);
       } else if (effectiveMode === 'collect') {
@@ -665,41 +682,26 @@ export class SteveBrain {
         await this.doGuardStep(owner);
       } else if (effectiveMode === 'party') {
         await this.doPartyStep(owner);
-      } else if (effectiveMode === 'afk' || effectiveMode === 'chill') {
+      } else if (effectiveMode === 'afk' || effectiveMode === 'chill' || effectiveMode === 'standby') {
+        // Stay calmly in place without wandering off or getting lost underground!
         const chief = this.bot.findPlayer(owner);
-        if (chief?.position) this.bot.lookAt({ player: owner });
+        if (chief?.position && Math.hypot(chief.position.x - this.bot.position.x, chief.position.z - this.bot.position.z) <= 12) {
+          this.bot.lookAt({ player: owner });
+        }
       }
 
-      // Anti-idle watchdog: in casual mode, NEVER let Steve stand frozen like a statue!
       const movedDist = Math.hypot(this.bot.position.x - posBefore.x, this.bot.position.z - posBefore.z);
       if (movedDist > 0.45) {
         this.lastActiveActionAt = Date.now();
-      } else if (this.mode === 'casual' && Date.now() - this.lastActiveActionAt > 14000) {
-        this.lastActiveActionAt = Date.now();
-        this.log(`Anti-idle watchdog triggered (was on ${this.currentObjective?.mode || 'none'}) -> forcing active task!`);
-        const wildSafe = this.rules.isSafeForWildWoodHarvest(this.bot.position).safe;
-        const { totalBlocks } = this.bot.countBuildingBlocks();
-        if (totalBlocks < 8 && wildSafe) {
-          this.setCasualObjective('harvest', {
-            title: 'Dig & gather wild building blocks',
-            reason: 'Anti-idle: low on blocks, actively harvesting in the wild!',
-            durationMs: 40000,
-            announce: false,
-          });
-          await this.doHarvestStep(owner);
-        } else {
-          this.currentObjective = null;
-          await this.doFreeRoamStep(owner, 22);
-        }
       }
     } finally {
       this.behaviorBusy = false;
     }
   }
 
-  setCasualObjective(mode, { title, reason, durationMs = 75000, announce = true } = {}) {
-    const valid = ['mybase', 'harvest', 'collect', 'build', 'store_loot', 'restock', 'guard', 'scout', 'freeroam', 'follow', 'party'];
-    const resolved = valid.includes(mode) ? mode : 'freeroam';
+  setCasualObjective(mode, { title, reason, durationMs = 300000, announce = true } = {}) {
+    const valid = ['standby', 'mine', 'mybase', 'harvest', 'collect', 'build', 'store_loot', 'restock', 'guard', 'scout', 'freeroam', 'follow', 'party'];
+    const resolved = valid.includes(mode) ? mode : 'standby';
     const prevMode = this.currentObjective?.mode;
     this.casualActivity = resolved;
     this.lastObjectiveSwitchAt = Date.now();
@@ -746,144 +748,88 @@ export class SteveBrain {
   }
 
   /**
-   * Autonomous self-directed objective planner for `casual` mode.
-   * Dynamically switches Steve between guard, store_loot, collect, build, scout, freeroam, and follow!
+   * Steady, focused objective planner for `casual` mode.
+   * NEVER wanders off aimlessly or changes his mind every 45 seconds!
+   * Only acts on clear, immediate objectives (close surface threats, drops right beside him,
+   * stashing when full near a chest, or continuing an explicit unfinished build), and otherwise
+   * holds steady in `standby` so Steve never gets lost underground!
    */
   evaluateCasualObjective() {
     const now = Date.now();
-    const nearby = this.bot.getNearby({ maxDistance: 24 });
-    // Only treat surface hostiles on roughly the same Y-level (<= 3.5 blocks vertically) as threats,
-    // so Steve never gets distracted by zombies/skeletons trapped in underground caves!
+    const nearby = this.bot.getNearby({ maxDistance: 16 });
     const hostiles = nearby.entities.filter(
-      (e) => HOSTILE_REGEX.test(e.type) && e.distance <= 11 && Math.abs((e.position?.y ?? 0) - this.bot.position.y) <= 3.5
+      (e) => HOSTILE_REGEX.test(e.type) && e.distance <= 8.5 && Math.abs((e.position?.y ?? 0) - this.bot.position.y) <= 3.0
     );
-    const drops = nearby.droppedItems;
+    // Only chase dropped items right next to Steve on the SAME level so he never dives into caves!
+    const drops = nearby.droppedItems.filter(
+      (d) => d.distance <= 10 && Math.abs((d.position?.y ?? 0) - this.bot.position.y) <= 2.5
+    );
     const inv = this.bot.getInventory();
     const stashable = this.bot.getStashableSlots({ keepBuildBlocks: true });
-    const nearestChest = this.rules.getNearestChest(this.bot.position, 48);
-    const hasChestItem = inv.hotbar.some((i) => i.name.endsWith(':chest'));
-    const insideBuildZone = Boolean(this.rules.checkApprovedBuild(this.bot.position));
-    const canPlaceOwnChest = hasChestItem && insideBuildZone;
+    const nearestChest = this.rules.getNearestChest(this.bot.position, 24);
     const canStoreNow =
-      (stashable.length >= 4 || inv.totalNonEmptySlots >= 12) &&
-      (Boolean(nearestChest) || canPlaceOwnChest) &&
-      now - this.lastStoreAttemptAt > 90000;
+      (stashable.length >= 6 || inv.totalNonEmptySlots >= 16) &&
+      Boolean(nearestChest) &&
+      now - this.lastStoreAttemptAt > 120000;
 
-    // 1. Immediate threat -> switch to guard!
+    // 1. Immediate close surface threat -> briefly defend!
     if (hostiles.length > 0) {
       if (this.currentObjective?.mode !== 'guard') {
         this.setCasualObjective('guard', {
           title: `Defend against ${hostiles[0].type.replace('minecraft:', '')}`,
           reason: `Hostile mob at ${hostiles[0].distance}m`,
-          durationMs: 30000,
+          durationMs: 25000,
           announce: true,
         });
       }
       return;
     }
 
-    // 2. Inventory getting crowded and a chest is available -> save inventory to chest!
-    if (canStoreNow && this.currentObjective?.mode !== 'store_loot') {
+    // If guarding and threat is gone, return calmly to standby instead of chasing off!
+    if (this.currentObjective?.mode === 'guard' && hostiles.length === 0) {
+      this.currentObjective = null;
+      this.casualActivity = 'standby';
+    }
+
+    // 2. Keep any committed clear objective running steadily until it finishes!
+    if (this.currentObjective && this.currentObjective.mode !== 'standby' && now < this.currentObjective.expiresAt) {
+      return;
+    }
+
+    // 3. Pockets full AND chest right nearby (<= 24b) -> stash loot!
+    if (canStoreNow) {
       this.setCasualObjective('store_loot', {
-        title: nearestChest ? `Deposit ${stashable.length} stacks into ${nearestChest.name}` : 'Place chest and stash excess loot',
-        reason: `${stashable.length} stashable stacks (${inv.totalNonEmptySlots} total slots)`,
-        durationMs: 45000,
+        title: `Deposit ${stashable.length} stacks into ${nearestChest.name}`,
+        reason: `${stashable.length} stashable stacks`,
+        durationMs: 60000,
         announce: true,
       });
       return;
     }
 
-    // Hint player politely if inventory is getting full but no chest is saved nearby
-    if (inv.totalNonEmptySlots >= 14 && !nearestChest && !canPlaceOwnChest && now - this.lastChestHintAt > 240000) {
-      this.lastChestHintAt = now;
-      this.say(`yo my pockets are packed (${inv.totalNonEmptySlots} slots) - stand by a chest and type !setchest so i can stash my loot!`);
-    }
-
-    // 3. Dropped items spotted nearby -> switch to collect!
-    if (drops.length > 0 && this.currentObjective?.mode !== 'collect' && this.currentObjective?.mode !== 'store_loot') {
+    // 4. Dropped items right beside Steve (<= 10b, same elevation) -> scoop them up!
+    if (drops.length > 0) {
       this.setCasualObjective('collect', {
-        title: `Collect ${drops.length} dropped item(s) nearby`,
+        title: `Collect ${drops.length} nearby dropped item(s)`,
         reason: `Spotted ${drops[0].type.replace('minecraft:', '')} at ${drops[0].distance}m`,
-        durationMs: 40000,
-        announce: true,
+        durationMs: 30000,
+        announce: false,
       });
       return;
     }
 
-    // Keep current objective running until it expires or finishes
-    if (this.currentObjective && now < this.currentObjective.expiresAt) {
-      return;
+    // 5. Otherwise: HOLD STEADY in `standby` — NEVER wander aimlessly into caves or switch minds randomly!
+    if (this.currentObjective?.mode !== 'standby') {
+      this.casualActivity = 'standby';
+      this.currentObjective = {
+        id: 'standby',
+        mode: 'standby',
+        title: 'Holding steady awaiting clear objective',
+        reason: 'Staying put so I do not wander off or get lost underground',
+        startedAt: now,
+        expiresAt: now + 300000,
+      };
     }
-
-    // 4. Time to pick a fresh self-directed objective!
-    const bp = BLUEPRINTS[this.activeBlueprintId] || BLUEPRINTS.steve_base;
-    const hasBuildZone = this.rules.data.approvedBuildZones.length > 0;
-    const { totalBlocks } = this.bot.countBuildingBlocks();
-    const supplyChest = this.rules.getNearestSupplyChest(this.bot.position, 260);
-    const ownBase = this.rules.getSteveBase();
-    const ownBaseUnfinished = !ownBase || !ownBase.completed;
-    const canBuild = hasBuildZone && totalBlocks > 0 && this.activeBlueprintId !== 'steve_base' && this.buildCursor < bp.blocks.length;
-
-    const candidates = [];
-    const wildSafe = this.rules.isSafeForWildWoodHarvest(this.bot.position).safe;
-    if (hasBuildZone && ownBaseUnfinished && (totalBlocks > 0 || supplyChest || wildSafe)) {
-      candidates.push({
-        mode: 'mybase',
-        weight: 4,
-        title: `Build Steve's own survival base (${ownBase?.cursor || 0}/${BLUEPRINTS.steve_base.blocks.length})`,
-        durationMs: 75000,
-      });
-    }
-    if (totalBlocks < 16 && supplyChest && now - this.lastRestockAttemptAt > 90000) {
-      candidates.push({
-        mode: 'restock',
-        weight: 3,
-        title: `Restock building mats from ${supplyChest.name}`,
-        durationMs: 50000,
-      });
-    }
-    if (totalBlocks < 16 && wildSafe) {
-      candidates.push({
-        mode: 'harvest',
-        weight: 3,
-        title: 'Gather wild blocks/resources far from base',
-        durationMs: 45000,
-      });
-    }
-    if (canBuild) {
-      candidates.push({ mode: 'build', weight: 2, title: `Build ${bp.id} (${this.buildCursor}/${bp.blocks.length})`, durationMs: 75000 });
-    }
-    if (stashable.length >= 2 && (nearestChest || canPlaceOwnChest) && now - this.lastStoreAttemptAt > 120000) {
-      candidates.push({ mode: 'store_loot', weight: 2, title: `Organize loot into ${nearestChest?.name || 'chest'}`, durationMs: 40000 });
-    }
-    candidates.push(
-      { mode: 'collect', weight: 2, title: 'Forage and sweep for dropped loot', durationMs: 50000 },
-      { mode: 'scout', weight: 2, title: 'Scout nearby terrain and mobs', durationMs: 50000 },
-      { mode: 'freeroam', weight: 1, title: 'Roam and explore around squad', durationMs: 45000 },
-      { mode: 'follow', weight: 1, title: 'Hang out and follow squad leader', durationMs: 45000 }
-    );
-
-    // Avoid picking the exact same objective twice in a row when alternatives exist
-    const prev = this.currentObjective?.mode;
-    const filtered = candidates.filter((c) => c.mode !== prev);
-    const pool = filtered.length ? filtered : candidates;
-    const totalWeight = pool.reduce((sum, c) => sum + c.weight, 0);
-    let r = Math.random() * totalWeight;
-    let chosen = pool[0];
-    for (const c of pool) {
-      r -= c.weight;
-      if (r <= 0) {
-        chosen = c;
-        break;
-      }
-    }
-
-    this.setCasualObjective(chosen.mode, {
-      title: chosen.title,
-      reason: 'Scheduled self-directed casual objective rotation',
-      durationMs: chosen.durationMs,
-      announce: true,
-    });
   }
 
   /**
@@ -1686,15 +1632,13 @@ export class SteveBrain {
         this.say(`yoink! grabbed ${target.count || 1}x ${itemName}`);
       }
     } else {
-      const wildCheck = this.rules.isSafeForWildWoodHarvest(this.bot.position);
-      if (!wildCheck.safe && Date.now() - this.lastBuildHintAt > 90000) {
-        this.lastBuildHintAt = Date.now();
-        const survival = assessSurvivalProgress(this.bot.getInventory());
-        if (survival.stage === 'need_wild_wood') {
-          this.say(`ngl im broke on wood rn lol — lead me to some wild trees far from base or toss me a few logs!`);
-        }
+      // No drops nearby — in casual mode return calmly to standby instead of wandering off!
+      if (this.mode === 'casual') {
+        this.currentObjective = null;
+        this.casualActivity = 'standby';
+        return;
       }
-      await this.doFreeRoamStep(owner, 20);
+      await this.doFreeRoamStep(owner, 12);
     }
   }
 
@@ -1812,6 +1756,304 @@ export class SteveBrain {
     }
   }
 
+  /**
+   * Start a focused axis-aligned mining session at explicit (x, y, z) coordinates (or right in front of
+   * the player/Steve) along a clean cardinal X/Y/Z axis. Pauses every 6 blocks (5-10 block checkpoint)
+   * and asks the player if this is what needs to be mined!
+   */
+  startMiningSession({ x, y, z, axis = null, requestedBy = 'Player1' } = {}) {
+    const speaker = this.bot.findPlayer(requestedBy);
+    const refYaw = speaker?.yaw != null ? speaker.yaw : this.bot.rotation.yaw;
+
+    // Resolve cardinal axis vector (dx, dy, dz)
+    let dx = 0;
+    let dy = 0;
+    let dz = 0;
+    let axisLabel = '+X';
+    const a = String(axis || '').toLowerCase().trim();
+    if (a === 'east' || a === '+x' || a === 'x+') { dx = 1; axisLabel = '+X (east)'; }
+    else if (a === 'west' || a === '-x' || a === 'x-') { dx = -1; axisLabel = '-X (west)'; }
+    else if (a === 'south' || a === '+z' || a === 'z+') { dz = 1; axisLabel = '+Z (south)'; }
+    else if (a === 'north' || a === '-z' || a === 'z-') { dz = -1; axisLabel = '-Z (north)'; }
+    else if (a === 'down' || a === '-y') { dy = -1; axisLabel = '-Y (down)'; }
+    else if (a === 'up' || a === '+y') { dy = 1; axisLabel = '+Y (up)'; }
+    else {
+      // Snap yaw to nearest Minecraft cardinal axis: 0=+Z (south), 90=-X (west), 180/-180=-Z (north), -90=+X (east)
+      const rad = (refYaw * Math.PI) / 180;
+      const fx = -Math.sin(rad);
+      const fz = Math.cos(rad);
+      if (Math.abs(fx) >= Math.abs(fz)) {
+        dx = fx >= 0 ? 1 : -1;
+        axisLabel = dx > 0 ? '+X (east)' : '-X (west)';
+      } else {
+        dz = fz >= 0 ? 1 : -1;
+        axisLabel = dz > 0 ? '+Z (south)' : '-Z (north)';
+      }
+    }
+
+    const basePos = speaker?.position || this.bot.position;
+    const startX = Number.isFinite(Number(x)) ? Math.floor(Number(x)) : Math.floor(basePos.x) + dx * 2;
+    const startY = Number.isFinite(Number(y)) ? Math.floor(Number(y)) : Math.floor(basePos.y - 1.62);
+    const startZ = Number.isFinite(Number(z)) ? Math.floor(Number(z)) : Math.floor(basePos.z) + dz * 2;
+
+    // Hard safety check against Protected Zones!
+    const hit = this.rules.checkProtected({ x: startX, y: startY, z: startZ });
+    if (hit) {
+      throw new Error(`Cannot mine at (${startX},${startY},${startZ}) - inside Protected Zone "${hit.name}"!`);
+    }
+
+    this.bot.followPlayer({ stop: true });
+    this.bot.cancelWalkTarget();
+    this.mode = 'mine';
+    this.miningSession = {
+      origin: { x: startX, y: startY, z: startZ },
+      stepIndex: 0,
+      dx,
+      dy,
+      dz,
+      axisLabel,
+      blocksMinedTotal: 0,
+      blocksSinceCheck: 0,
+      checkEvery: 6, // asks every 6 blocks (right inside 5-10 blocks!)
+      awaitingConfirm: false,
+      requestedBy,
+    };
+    this.lastActionReport = `Started axis mining at (${startX},${startY},${startZ}) along ${axisLabel}`;
+    return this.miningSession;
+  }
+
+  /**
+   * Execute one step of an active axis-aligned mining session.
+   * Mines along the EXACT same X/Y/Z axis (foot + head 1x2 tunnel when horizontal, or 1x1 when vertical),
+   * equips best pickaxe, scoops drops, and pauses every 6 blocks to ask the player to confirm!
+   */
+  async doMineStep(owner) {
+    const s = this.miningSession;
+    if (!s) {
+      this.mode = 'casual';
+      this.casualActivity = 'standby';
+      return;
+    }
+
+    // While waiting for player confirmation after 6 blocks, STAND COMPLETELY STILL!
+    if (s.awaitingConfirm) {
+      const requester = this.bot.findPlayer(s.requestedBy || owner);
+      if (requester?.position) this.bot.lookAt({ player: requester.username });
+      return;
+    }
+
+    // Equip best pickaxe (auto-pulls from backpack -> hotbar if needed!)
+    await this.bot.equipItem('pickaxe').catch(() => {});
+
+    const tx = s.origin.x + s.dx * s.stepIndex;
+    const ty = s.origin.y + s.dy * s.stepIndex;
+    const tz = s.origin.z + s.dz * s.stepIndex;
+
+    // Respect Protected Zones on every single block!
+    if (this.rules.checkProtected({ x: tx, y: ty, z: tz })) {
+      this.say(`stopping mine at (${tx},${ty},${tz}) - hit Protected Zone boundary!`, { allowDuplicate: true });
+      this.miningSession = null;
+      this.mode = 'afk';
+      return;
+    }
+
+    // Walk right up to 1.8 blocks before the target block so Steve mines cleanly within reach!
+    const standX = tx - s.dx * 1.6 + 0.5;
+    const standZ = tz - s.dz * 1.6 + 0.5;
+    const dist = Math.hypot(this.bot.position.x - (tx + 0.5), this.bot.position.z - (tz + 0.5));
+    if (dist > 3.6) {
+      await this.bot.travelTo({ x: standX, y: ty + 1, z: standZ, stopRadius: 1.5, sprint: false, maxDurationMs: 10000 });
+    }
+
+    // Mine 2 blocks on horizontal axis (head y+1 + foot y) so Steve can walk cleanly straight through his tunnel!
+    const targets = s.dy === 0
+      ? [{ x: tx, y: ty + 1, z: tz }, { x: tx, y: ty, z: tz }]
+      : [{ x: tx, y: ty, z: tz }];
+
+    for (const blk of targets) {
+      try {
+        // Use digBlock directly after verifying ProtectedZone (allows explicit player-directed mining outside ProtectedZones!)
+        const savedStrict = this.rules.data.minWildWoodBufferBlocks;
+        try {
+          // Player explicitly commanded mining at these coordinates; still enforces ProtectedZone lock!
+          if (this.rules.checkProtected(blk)) throw new Error('Inside Protected Zone');
+          this.rules.data.minWildWoodBufferBlocks = 0;
+          await this.bot.digBlock({ x: blk.x, y: blk.y, z: blk.z, face: 'up', durationMs: 950 });
+        } finally {
+          this.rules.data.minWildWoodBufferBlocks = savedStrict;
+        }
+        s.blocksMinedTotal += 1;
+        s.blocksSinceCheck += 1;
+        this.lastActiveActionAt = Date.now();
+        this.lastActionReport = `Mined (${blk.x},${blk.y},${blk.z}) [${s.blocksMinedTotal} total along ${s.axisLabel}]`;
+        this.log(this.lastActionReport);
+      } catch (err) {
+        this.say(`stopped mining at (${blk.x},${blk.y},${blk.z}): ${err?.message || err}`, { allowDuplicate: true });
+        this.miningSession = null;
+        this.mode = 'afk';
+        return;
+      }
+    }
+
+    // Step 1 block forward along the exact same axis to collect drops and stay aligned
+    s.stepIndex += 1;
+    if (s.dy === 0) {
+      await this.bot.walkTo({ x: tx + 0.5, z: tz + 0.5, stopRadius: 0.7, maxDurationMs: 2200 });
+    }
+
+    // Every 6 blocks (within 5-10 blocks!), PAUSE and ask the player if this is what needs to be mined!
+    if (s.blocksSinceCheck >= s.checkEvery) {
+      s.awaitingConfirm = true;
+      s.blocksSinceCheck = 0;
+      this.bot.cancelWalkTarget();
+      this.say(
+        `mined ${s.blocksMinedTotal} blocks along ${s.axisLabel} (now at ${tx},${ty},${tz}). is this what needs to be mined? say "yes" to keep going or "stop"!`,
+        { allowDuplicate: true }
+      );
+    }
+  }
+
+  /**
+   * Instant, 100% deterministic plain-English command parser!
+   * Runs BEFORE calling any LLM so simple commands ("equip sword", "equip golden apples",
+   * "eat your golden apples", "equip helmet/chestplate/pants/boots", "mine at X Y Z",
+   * "follow me", "stop", "come here") ALWAYS work immediately with ZERO AI confusion!
+   */
+  async tryDirectPlayerCommand(sender, rawMsg) {
+    const cleaned = String(rawMsg || '').trim();
+    const lower = cleaned.toLowerCase();
+    // Strip optional leading greeting / name ("hey steve, equip sword" -> "equip sword")
+    const stripped = lower
+      .replace(/^(?:hey|yo|dude|bro|ok|okay|please|pls|plz)?\s*(?:steve(?:gpt\d*)?)[\s,:-]*/i, '')
+      .replace(/^(?:please|pls|plz|can you|could you|go ahead and|just)\s+/i, '')
+      .replace(/[.!?]+$/g, '')
+      .trim();
+
+    // 1. Mining checkpoint confirmation ("yes" / "keep mining" / "no" / "stop mining")
+    if (this.miningSession) {
+      if (this.miningSession.awaitingConfirm && /^(yes|yep|yeah|yup|y|keep mining|keep going|continue|go|more|do more|correct|thats right|that's right)$/.test(stripped)) {
+        this.miningSession.awaitingConfirm = false;
+        this.mode = 'mine';
+        this.say(`bet! mining the next ${this.miningSession.checkEvery} blocks along ${this.miningSession.axisLabel}!`, { allowDuplicate: true });
+        return true;
+      }
+      if (/^(no|nope|nah|stop mining|done mining|cancel mining|stop digging)$/.test(stripped) || (this.miningSession.awaitingConfirm && /^stop$/.test(stripped))) {
+        const total = this.miningSession.blocksMinedTotal;
+        this.miningSession = null;
+        this.mode = 'afk';
+        this.bot.cancelWalkTarget();
+        this.say(`got it, stopped mining after ${total} blocks and staying put here!`, { allowDuplicate: true });
+        return true;
+      }
+    }
+
+    // 2. Equip / Put on / Hold / Wear ANY item or armor piece!
+    const equipMatch = stripped.match(/^(?:equip|put on|wear|hold|pull out|use your|grab your|switch to)\s+(.+)$/i);
+    if (equipMatch) {
+      const targetItem = equipMatch[1]
+        .replace(/\b(please|pls|plz|now|right now|for me)\b/gi, '')
+        .replace(/^(your|my|the|a|an|some)\s+/i, '')
+        .trim();
+      if (targetItem && !/^(to|at|in|from|on|mode)\b/.test(targetItem)) {
+        const res = await this.bot.equipItem(targetItem);
+        this.lastActionReport = res.equipped ? `Equipped ${res.item}` : res.reason;
+        this.say(res.reason || (res.equipped ? `equipped ${res.item}!` : `couldnt find ${targetItem}!`), { allowDuplicate: true });
+        return true;
+      }
+    }
+
+    // 3. Eat specific food (e.g. "eat your golden apples", "eat golden apple", "eat steak") or any food ("eat")!
+    const eatMatch = stripped.match(/^(?:eat|heal|chomp|consume)(?:\s+(.+))?$/i);
+    if (eatMatch) {
+      const rawFood = (eatMatch[1] || '')
+        .replace(/\b(please|pls|plz|now|right now|some|all|of)\b/gi, '')
+        .replace(/^(your|my|the|a|an)\s+/i, '')
+        .trim();
+      const preferredQuery = rawFood && !/^(food|up|something|anything)$/.test(rawFood) ? rawFood : null;
+      const res = await this.bot.eatAnyAvailableFood({ preferredQuery });
+      if (res.ate) {
+        this.lastActionReport = `Ate ${res.food || 'food'} (hp=${res.health}, food=${res.hunger})`;
+        this.say(
+          `cronch! ate ${res.food || 'food'} - hp: ${Math.round(res.health ?? 20)}/20, hunger: ${Math.round(res.hunger ?? 20)}/20!`,
+          { allowDuplicate: true }
+        );
+      } else {
+        this.lastActionReport = res.reason || 'Could not eat requested food';
+        this.say(res.reason || 'couldnt find that food in my inventory!', { allowDuplicate: true });
+      }
+      return true;
+    }
+
+    // 4. Mine at coordinates or along same X/Y/Z axis!
+    // Matches: "mine at 110 75 -30", "mine 110, 75, -30 east", "mine here", "mine north", "mine +x", "dig here"
+    const mineCoordsMatch = stripped.match(/^(?:mine|dig)(?:\s+at|\s+near|\s+around)?\s+(-?\d+)[,\s]+(-?\d+)[,\s]+(-?\d+)(?:\s+(east|west|north|south|\+x|-x|\+z|-z|up|down|\+y|-y))?/i);
+    if (mineCoordsMatch) {
+      try {
+        const s = this.startMiningSession({
+          x: Number(mineCoordsMatch[1]),
+          y: Number(mineCoordsMatch[2]),
+          z: Number(mineCoordsMatch[3]),
+          axis: mineCoordsMatch[4] || null,
+          requestedBy: sender,
+        });
+        this.say(`on it! mining at (${s.origin.x},${s.origin.y},${s.origin.z}) along ${s.axisLabel} - ill pause and check with u after ${s.checkEvery} blocks!`, { allowDuplicate: true });
+      } catch (err) {
+        this.say(`cant mine there: ${err?.message || err}`, { allowDuplicate: true });
+      }
+      return true;
+    }
+    const mineDirMatch = stripped.match(/^(?:mine|dig)(?:\s+(here|straight|forward|east|west|north|south|\+x|-x|\+z|-z|up|down|\+y|-y))$/i);
+    if (mineDirMatch) {
+      try {
+        const dirWord = mineDirMatch[1].toLowerCase();
+        const axis = ['here', 'straight', 'forward'].includes(dirWord) ? null : dirWord;
+        const s = this.startMiningSession({ axis, requestedBy: sender });
+        this.say(`on it! mining from (${s.origin.x},${s.origin.y},${s.origin.z}) along ${s.axisLabel} - ill ask after ${s.checkEvery} blocks!`, { allowDuplicate: true });
+      } catch (err) {
+        this.say(`cant mine here: ${err?.message || err}`, { allowDuplicate: true });
+      }
+      return true;
+    }
+
+    // 5. Follow / Stop / Stay / Come here!
+    const followMatch = stripped.match(/^follow\s+(.+)$/i);
+    if (followMatch) {
+      const whoRaw = followMatch[1].replace(/\b(please|pls|now)\b/gi, '').trim();
+      const target = this.resolvePlayerTarget(whoRaw, sender);
+      this.miningSession = null;
+      this.setMode('follow', { announce: false, targetPlayer: target });
+      this.lastActionReport = `Following ${target}`;
+      this.say(`bet! following ${target} right now!`, { allowDuplicate: true });
+      return true;
+    }
+    if (/^(stop|stay|stay here|wait|wait here|hold still|dont move|don't move|dont follow|don't follow|stop following|chill here|stand still)(\s+.+)?$/i.test(stripped)) {
+      this.miningSession = null;
+      this.bot.cancelWalkTarget();
+      this.bot.followPlayer({ stop: true });
+      this.mode = 'afk';
+      this.currentObjective = null;
+      this.lastActionReport = 'Stopped and holding position';
+      this.say(`got it, stopping and staying right here at (${Math.round(this.bot.position.x)}, ${Math.round(this.bot.position.y)}, ${Math.round(this.bot.position.z)})!`, { allowDuplicate: true });
+      return true;
+    }
+    if (/^(come here|come to me|walk here|walk over here|get over here)$/.test(stripped)) {
+      const p = this.bot.findPlayer(sender);
+      if (p?.position) {
+        this.miningSession = null;
+        this.bot.followPlayer({ stop: true });
+        this.mode = 'afk';
+        this.say(`omw over to u ${sender}!`, { allowDuplicate: true });
+        await this.bot.travelTo({ x: p.position.x, y: p.position.y, z: p.position.z, stopRadius: 2.0, sprint: true, maxDurationMs: 15000 });
+        this.lastActionReport = `Walked over to ${sender} and staying put`;
+      } else {
+        this.say(`cant see u within render distance ${sender} - walk a bit closer!`, { allowDuplicate: true });
+      }
+      return true;
+    }
+
+    return false;
+  }
+
   async onIncomingChat(entry) {
     if (!entry?.message) return;
     const rawSender = String(entry.sender || '').replace(/§./g, '').trim();
@@ -1834,6 +2076,11 @@ export class SteveBrain {
 
     this.conversationHistory.push({ role: 'user', text: `${rawSender}: ${msg}` });
     if (this.conversationHistory.length > 16) this.conversationHistory.shift();
+
+    // Instant deterministic execution for basic commands (equip, eat, mine, follow, stop, come here) — ZERO AI lag/confusion!
+    if (await this.tryDirectPlayerCommand(rawSender, msg)) {
+      return;
+    }
 
     const lower = msg.toLowerCase();
     const directToSteve =
@@ -2084,25 +2331,42 @@ export class SteveBrain {
       } else if (cmd === 'respawn') {
         this.bot.respawn();
         this.say('hitting respawn right now!!', { allowDuplicate: true });
+      } else if (cmd === 'mine' || cmd === 'dig') {
+        const mx = Number(parts[1]);
+        const my = Number(parts[2]);
+        const mz = Number(parts[3]);
+        if (Number.isFinite(mx) && Number.isFinite(my) && Number.isFinite(mz)) {
+          const s = this.startMiningSession({ x: mx, y: my, z: mz, axis: parts[4] || null, requestedBy: sender });
+          this.say(`mining at (${s.origin.x},${s.origin.y},${s.origin.z}) along ${s.axisLabel} - ill pause & check after ${s.checkEvery} blocks!`, { allowDuplicate: true });
+        } else {
+          const s = this.startMiningSession({ axis: arg1 || null, requestedBy: sender });
+          this.say(`mining from (${s.origin.x},${s.origin.y},${s.origin.z}) along ${s.axisLabel} - ill pause & check after ${s.checkEvery} blocks!`, { allowDuplicate: true });
+        }
+      } else if (cmd === 'stopmine') {
+        this.miningSession = null;
+        this.mode = 'afk';
+        this.say('stopped mining and staying put here!', { allowDuplicate: true });
       } else if (cmd === 'eat' || cmd === 'heal' || cmd === 'cake') {
-        const res = await this.bot.eatAnyAvailableFood();
+        const pref = parts.slice(1).join(' ').trim() || null;
+        const res = await this.bot.eatAnyAvailableFood({ preferredQuery: pref });
         if (res.ate) {
           this.say(
             res.cakeSlices > 0
               ? `ate ${res.cakeSlices} slice(s) of cake!! hunger: ${Math.round(res.hunger ?? 20)}/20, hp: ${Math.round(res.health ?? 20)}/20`
-              : `cronch! ate ${res.handBites} bite(s) of food! hunger: ${Math.round(res.hunger ?? 20)}/20, hp: ${Math.round(res.health ?? 20)}/20`,
+              : `cronch! ate ${res.food || 'food'}! hunger: ${Math.round(res.hunger ?? 20)}/20, hp: ${Math.round(res.health ?? 20)}/20`,
             { allowDuplicate: true }
           );
         } else {
-          this.say(`couldnt find food in my hotbar or a placed cake within 2 blocks (hunger: ${Math.round(res.hunger ?? 0)}/20)!`, { allowDuplicate: true });
+          this.say(res.reason || `couldnt find food in my inventory or a placed cake nearby (hunger: ${Math.round(res.hunger ?? 0)}/20)!`, { allowDuplicate: true });
         }
       } else if (cmd === 'quip' || cmd === 'joke') {
         this.say(randomPick(GAMER_QUIPS), { allowDuplicate: true });
       } else if (cmd === 'idea') {
         this.say(randomPick(BUILD_IDEAS), { allowDuplicate: true });
       } else if (cmd === 'equip') {
-        const res = this.bot.equipBest(arg1 || 'sword');
-        this.say(res.equipped ? `equipped ${res.heldItem?.name.replace('minecraft:', '')}!` : res.note, { allowDuplicate: true });
+        const query = parts.slice(1).join(' ').trim() || 'sword';
+        const res = await this.bot.equipItem(query);
+        this.say(res.reason || (res.equipped ? `equipped ${res.item}!` : `couldnt find ${query}!`), { allowDuplicate: true });
       } else if (cmd === 'goals' || cmd === 'survival') {
         const s = assessSurvivalProgress(this.bot.getInventory());
         this.say(`goal: ${s.nextGoal} | missing tools: ${s.missingTools.join(', ') || 'none!'} | stations: ${s.missingStations.join(', ') || 'all set!'}`);
@@ -2314,13 +2578,15 @@ export class SteveBrain {
         }
       }
 
-      const validObj = ['mybase', 'harvest', 'restock', 'store_loot', 'collect', 'build', 'guard', 'scout', 'follow', 'freeroam'];
-      if ((this.mode === 'casual' || force) && plan.objective && validObj.includes(plan.objective)) {
+      // Only let Strategist assign focused non-wandering objectives when Steve is idle in casual/standby!
+      const validObj = ['mybase', 'restock', 'store_loot', 'collect', 'build', 'guard'];
+      const isIdleCasual = this.mode === 'casual' && (!this.currentObjective || this.currentObjective.mode === 'standby');
+      if ((isIdleCasual || force) && plan.objective && validObj.includes(plan.objective)) {
         if (this.mode !== 'casual' && force) this.mode = 'casual';
         this.setCasualObjective(plan.objective, {
           title: plan.planTitle || `Strategist: ${plan.objective}`,
           reason: plan.reason || `Planned by ${usedModel}`,
-          durationMs: 120000,
+          durationMs: 300000,
           announce: false,
         });
       }
@@ -2911,12 +3177,12 @@ CRITICAL:
           break;
         }
         case 'eat_food': {
-          const res = await this.bot.eatAnyAvailableFood();
-          this.lastActionReport = res.ate ? `Ate food -> hunger=${res.hunger}, hp=${res.health}` : 'No food found to eat';
+          const res = await this.bot.eatAnyAvailableFood({ preferredQuery: decision.itemFilter || null });
+          this.lastActionReport = res.ate ? `Ate ${res.food || 'food'} -> hunger=${res.hunger}, hp=${res.health}` : (res.reason || 'No food found to eat');
           this.say(
             res.ate
-              ? `cronch!! ate food - hunger now ${Math.round(res.hunger ?? 20)}/20, hp ${Math.round(res.health ?? 20)}/20!`
-              : 'couldnt find any food in my hotbar or a placed cake right next to me!',
+              ? `cronch!! ate ${res.food || 'food'} - hunger now ${Math.round(res.hunger ?? 20)}/20, hp ${Math.round(res.health ?? 20)}/20!`
+              : (res.reason || 'couldnt find any food in my inventory or a placed cake right next to me!'),
             { allowDuplicate: true }
           );
           break;
@@ -2927,8 +3193,9 @@ CRITICAL:
         }
         case 'equip_item':
         case 'equip_sword': {
-          const eq = this.bot.equipBest(decision.itemFilter || 'sword');
-          this.lastActionReport = eq.equipped ? `Equipped ${eq.heldItem?.name}` : eq.note;
+          const eq = await this.bot.equipItem(decision.itemFilter || 'sword');
+          this.lastActionReport = eq.equipped ? `Equipped ${eq.item}` : eq.reason;
+          this.say(eq.reason || (eq.equipped ? `equipped ${eq.item}!` : 'couldnt find that item!'), { allowDuplicate: true });
           break;
         }
         case 'stop_follow': {

@@ -1624,6 +1624,144 @@ export class BedrockRealmBot {
     return { equipped: true, category: key, ...res };
   }
 
+  /**
+   * Smart universal item/armor/offhand equipper (searches BOTH hotbar 0..8 AND backpack 9..35!):
+   * Supports: helmet, chestplate, pants/leggings, boots, armor, shield, totem, sword, pickaxe, axe,
+   * shovel, hoe, bow, golden_apple/gapple, food, torch, blocks, map, or any partial item name!
+   */
+  async equipItem(query = 'sword') {
+    this.ensureSpawned();
+    const rawQ = String(query || '').toLowerCase().trim();
+    const q = rawQ.replace(/^your\s+|^my\s+|^a\s+|^an\s+|^the\s+/, '').trim();
+    if (!q) return { equipped: false, reason: 'Tell me what item to equip!' };
+
+    // 1. Specific armor pieces or full armor set
+    if (/^(helmet|helm|hat|cap)$/.test(q) || q.includes('helmet')) {
+      const res = await this.equipArmor({ onlyPart: 'helmet' });
+      return {
+        equipped: res.equippedCount > 0,
+        kind: 'armor',
+        item: res.equipped[0] || null,
+        reason: res.equippedCount > 0 ? `equipped ${res.equipped[0]}!` : 'no helmet found in my inventory (or already wearing best helmet)!',
+      };
+    }
+    if (/^(chestplate|chest\s*plate|tunic|shirt)$/.test(q) || q.includes('chestplate')) {
+      const res = await this.equipArmor({ onlyPart: 'chestplate' });
+      return {
+        equipped: res.equippedCount > 0,
+        kind: 'armor',
+        item: res.equipped[0] || null,
+        reason: res.equippedCount > 0 ? `equipped ${res.equipped[0]}!` : 'no chestplate found in my inventory (or already wearing best chestplate)!',
+      };
+    }
+    if (/^(pants|leggings|legs|trousers|greaves)$/.test(q) || q.includes('legging') || q.includes('pant')) {
+      const res = await this.equipArmor({ onlyPart: 'leggings' });
+      return {
+        equipped: res.equippedCount > 0,
+        kind: 'armor',
+        item: res.equipped[0] || null,
+        reason: res.equippedCount > 0 ? `equipped ${res.equipped[0]}!` : 'no leggings/pants found in my inventory (or already wearing best pants)!',
+      };
+    }
+    if (/^(boots|shoes|feet|boot)$/.test(q) || q.includes('boot')) {
+      const res = await this.equipArmor({ onlyPart: 'boots' });
+      return {
+        equipped: res.equippedCount > 0,
+        kind: 'armor',
+        item: res.equipped[0] || null,
+        reason: res.equippedCount > 0 ? `equipped ${res.equipped[0]}!` : 'no boots found in my inventory (or already wearing best boots)!',
+      };
+    }
+    if (/^(armor|armour|full\s*armor|gear)$/.test(q)) {
+      const res = await this.equipArmor();
+      return {
+        equipped: res.equippedCount > 0,
+        kind: 'armor',
+        item: res.equipped.join(', ') || null,
+        reason: res.equippedCount > 0 ? `equipped armor: ${res.equipped.join(', ')}!` : 'already wearing my best armor (or none in inventory)!',
+      };
+    }
+
+    // 2. Offhand items (shield / totem)
+    if (q.includes('shield') || q.includes('totem')) {
+      const res = await this.equipOffhand(q.includes('totem') ? 'totem' : 'shield');
+      return {
+        equipped: Boolean(res.equipped),
+        kind: 'offhand',
+        item: res.item || null,
+        reason: res.equipped ? `equipped ${res.item} in my offhand!` : res.reason,
+      };
+    }
+
+    // 3. Tiered tools & weapons (auto-pulls from backpack -> hotbar if needed!)
+    const tiers = {
+      sword: ['netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword', 'golden_sword'],
+      pickaxe: ['netherite_pickaxe', 'diamond_pickaxe', 'iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe', 'golden_pickaxe'],
+      axe: ['netherite_axe', 'diamond_axe', 'iron_axe', 'stone_axe', 'wooden_axe', 'golden_axe'],
+      shovel: ['netherite_shovel', 'diamond_shovel', 'iron_shovel', 'stone_shovel', 'wooden_shovel', 'golden_shovel'],
+      hoe: ['netherite_hoe', 'diamond_hoe', 'iron_hoe', 'stone_hoe', 'wooden_hoe', 'golden_hoe'],
+      bow: ['bow', 'crossbow'],
+      map: ['filled_map', 'empty_map'],
+    };
+    const tierAliases = {
+      pick: 'pickaxe',
+      picks: 'pickaxe',
+      pickaxes: 'pickaxe',
+      swords: 'sword',
+      blade: 'sword',
+      axes: 'axe',
+      shovels: 'shovel',
+      spade: 'shovel',
+      hoes: 'hoe',
+    };
+    const normTier = tierAliases[q] || q;
+    if (tiers[normTier]) {
+      for (const name of tiers[normTier]) {
+        const found = await this.ensureHotbarHasMatchingItem(new RegExp(`:${name}$`));
+        if (found.found) {
+          const sel = this.selectHotbarSlot(found.slot);
+          return {
+            equipped: true,
+            kind: 'hand',
+            item: sel.heldItem?.name?.replace('minecraft:', '') || name,
+            slot: found.slot,
+            reason: `equipped ${sel.heldItem?.name?.replace('minecraft:', '') || name}!`,
+          };
+        }
+      }
+      return { equipped: false, reason: `no ${normTier} anywhere in my hotbar or backpack!` };
+    }
+
+    // 4. Golden apples / food / blocks / arbitrary item name across all 36 slots!
+    let rx;
+    if (/gapple|golden\s*apple|god\s*apple|notch\s*apple/.test(q)) {
+      rx = /:(enchanted_golden_apple|golden_apple)$/;
+    } else if (/^food$|^steak$|^meat$/.test(q)) {
+      rx = q === 'steak' ? /:(cooked_beef|beef)$/ : EDIBLE_FOOD_REGEX;
+    } else if (/^blocks?$|^building\s*blocks?$/.test(q)) {
+      rx = PRO_BUILDING_BLOCK_REGEX;
+    } else {
+      // Normalize plurals ("apples" -> "apple", "torches" -> "torch", "golden apples" -> "golden_apple")
+      const slug = q.replace(/\s+/g, '_').replace(/(ches|shes|xes|ses)$/, (m) => m.slice(0, -2)).replace(/s$/, '');
+      const escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      rx = new RegExp(escaped, 'i');
+    }
+
+    const found = await this.ensureHotbarHasMatchingItem(rx);
+    if (!found.found) {
+      return { equipped: false, reason: `couldnt find "${q}" anywhere in my hotbar or backpack!` };
+    }
+    const sel = this.selectHotbarSlot(found.slot);
+    const shortName = sel.heldItem?.name?.replace('minecraft:', '') || q;
+    return {
+      equipped: true,
+      kind: 'hand',
+      item: shortName,
+      slot: found.slot,
+      reason: `equipped ${shortName}!`,
+    };
+  }
+
   attackEntity(entityOrRuntimeId) {
     this.ensureSpawned();
     const rid = typeof entityOrRuntimeId === 'object' ? entityOrRuntimeId.runtimeId : String(entityOrRuntimeId);
@@ -1714,27 +1852,55 @@ export class BedrockRealmBot {
   }
 
   /**
-   * Eat a normal hand-held food item (steak, bread, apple, pie, etc.) from the hotbar
-   * using Bedrock 1.26.x item_use (click_air) -> completed_using_item -> item_release.
+   * Eat a normal hand-held food item (steak, bread, apple, golden apple, pie, etc.)
+   * Searches BOTH hotbar AND backpack (swapping to hotbar automatically!),
+   * and allows eating Golden Apples / Enchanted Golden Apples even at 20/20 hunger!
    */
-  async eatHandFood({ maxBites = 4 } = {}) {
+  async eatHandFood({ maxBites = 4, preferredQuery = null } = {}) {
     this.ensureSpawned();
-    if (this.hunger != null && this.hunger >= 20) {
+    const pref = preferredQuery ? String(preferredQuery).toLowerCase().trim() : '';
+    const wantsGapple = /gapple|golden\s*apple|god\s*apple|notch\s*apple/.test(pref);
+    const alwaysEdibleRx = /:(golden_apple|enchanted_golden_apple|chorus_fruit|honey_bottle)$/;
+
+    if (!wantsGapple && !pref && this.hunger != null && this.hunger >= 20) {
       return { ate: false, reason: 'Already at full hunger (20/20).', hunger: this.hunger, health: this.health };
     }
+
+    let targetRx = EDIBLE_FOOD_REGEX;
+    if (wantsGapple) {
+      targetRx = /:(enchanted_golden_apple|golden_apple)$/;
+    } else if (pref && !/^food$|^anything$/.test(pref)) {
+      const slug = pref.replace(/\s+/g, '_').replace(/s$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      targetRx = new RegExp(slug, 'i');
+    }
+
     let bites = 0;
     let lastFood = null;
+    const biteLimit = wantsGapple ? 1 : maxBites;
 
-    for (let i = 0; i < maxBites; i++) {
-      if (this.hunger != null && this.hunger >= 20) break;
-      const foodSlot = this.findEdibleHotbarSlot();
-      if (!foodSlot) break;
+    for (let i = 0; i < biteLimit; i++) {
+      const pulled = await this.ensureHotbarHasMatchingItem(targetRx);
+      if (!pulled.found) {
+        if (bites === 0 && pref) {
+          return { ate: false, reason: `No "${pref}" found in my hotbar or backpack!`, hunger: this.hunger, health: this.health };
+        }
+        break;
+      }
+      const foodItem = this.formatItem(this.inventorySlots[pulled.slot]);
+      const isAlwaysEdible = foodItem && alwaysEdibleRx.test(foodItem.name);
+      if (!isAlwaysEdible && this.hunger != null && this.hunger >= 20) {
+        if (bites === 0) {
+          return { ate: false, reason: 'Already at full hunger (20/20)!', hunger: this.hunger, health: this.health };
+        }
+        break;
+      }
 
-      lastFood = foodSlot.name;
-      this.selectHotbarSlot(foodSlot.slot);
+      lastFood = foodItem?.name || pref || 'food';
+      this.selectHotbarSlot(pulled.slot);
       await new Promise((r) => setTimeout(r, 80));
 
-      const heldRaw = this.inventorySlots[foodSlot.slot] || EMPTY_ITEM;
+      const heldRaw = this.inventorySlots[pulled.slot] || EMPTY_ITEM;
+      const countBefore = heldRaw.count || 0;
       const hungerBefore = this.hunger;
 
       const completedPromise = new Promise((resolve) => {
@@ -1742,7 +1908,7 @@ export class BedrockRealmBot {
           const idx = this.pendingConsumeResolvers.indexOf(onDone);
           if (idx >= 0) this.pendingConsumeResolvers.splice(idx, 1);
           resolve(null);
-        }, 2400);
+        }, 2500);
         const onDone = (pkt) => {
           clearTimeout(timer);
           resolve(pkt);
@@ -1760,7 +1926,7 @@ export class BedrockRealmBot {
             trigger_type: 'unknown',
             block_position: { x: 0, y: 0, z: 0 },
             face: 255,
-            hotbar_slot: foodSlot.slot,
+            hotbar_slot: pulled.slot,
             hand: 'main_hand',
             held_item: heldRaw,
             player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
@@ -1781,16 +1947,17 @@ export class BedrockRealmBot {
           actions: [],
           transaction_data: {
             action_type: 'release',
-            hotbar_slot: foodSlot.slot,
-            held_item: this.inventorySlots[foodSlot.slot] || EMPTY_ITEM,
+            hotbar_slot: pulled.slot,
+            held_item: this.inventorySlots[pulled.slot] || EMPTY_ITEM,
             head_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
             hand: 'main_hand',
           },
         },
       });
 
-      await new Promise((r) => setTimeout(r, 150));
-      if (completed || (this.hunger != null && hungerBefore != null && this.hunger > hungerBefore)) {
+      await new Promise((r) => setTimeout(r, 180));
+      const countAfter = this.inventorySlots[pulled.slot]?.count || 0;
+      if (completed || countAfter < countBefore || (this.hunger != null && hungerBefore != null && this.hunger > hungerBefore)) {
         bites++;
       } else {
         break;
@@ -1800,7 +1967,7 @@ export class BedrockRealmBot {
     return {
       ate: bites > 0,
       bites,
-      food: lastFood,
+      food: lastFood ? lastFood.replace('minecraft:', '') : null,
       hunger: this.hunger,
       health: this.health,
     };
@@ -1968,15 +2135,29 @@ export class BedrockRealmBot {
   }
 
   /**
-   * Smart all-in-one eat helper: eats hand food first, then placed cakes / hotbar cakes!
+   * Smart all-in-one eat helper: eats hand food first (supports specific food like golden_apple!),
+   * then placed cakes / hotbar cakes!
    */
-  async eatAnyAvailableFood() {
-    const handRes = await this.eatHandFood({ maxBites: 4 });
+  async eatAnyAvailableFood({ preferredQuery = null } = {}) {
+    const handRes = await this.eatHandFood({ maxBites: 4, preferredQuery });
+    if (preferredQuery) {
+      return {
+        method: handRes.ate ? 'hand_food' : 'none',
+        ate: handRes.ate,
+        food: handRes.food || preferredQuery,
+        handBites: handRes.bites || 0,
+        cakeSlices: 0,
+        reason: handRes.reason || null,
+        hunger: this.hunger,
+        health: this.health,
+      };
+    }
     if ((this.hunger ?? 0) >= 20) return { method: 'hand_food', ...handRes };
     const cakeRes = await this.eatNearbyOrHeldCake();
     return {
       method: cakeRes.ate ? 'cake' : handRes.ate ? 'hand_food' : 'none',
       ate: handRes.ate || cakeRes.ate,
+      food: handRes.food || (cakeRes.ate ? 'cake' : null),
       handBites: handRes.bites || 0,
       cakeSlices: cakeRes.slicesEaten || 0,
       cakePos: cakeRes.cakePos || null,
@@ -3078,16 +3259,19 @@ export class BedrockRealmBot {
 
   /**
    * Equip the best armor pieces from inventory directly into Bedrock Armor slots (0=helmet, 1=chest, 2=legs, 3=boots)!
+   * Pass { onlyPart: 'helmet'|'chestplate'|'leggings'|'boots' } to equip just one piece.
+   * Includes a Bedrock right-click (`click_air`) fallback so armor equips reliably even if stack swap is rejected!
    */
-  async equipArmor() {
+  async equipArmor({ onlyPart = null } = {}) {
     this.ensureSpawned();
     const tiers = ['netherite', 'diamond', 'iron', 'chainmail', 'golden', 'leather'];
-    const parts = [
+    const allParts = [
       { slot: 0, suffix: 'helmet' },
       { slot: 1, suffix: 'chestplate' },
       { slot: 2, suffix: 'leggings' },
       { slot: 3, suffix: 'boots' },
     ];
+    const parts = onlyPart ? allParts.filter((p) => p.suffix === onlyPart) : allParts;
     const inv = this.getInventory();
     const all = [...inv.hotbar, ...inv.backpack];
     const equipped = [];
@@ -3126,6 +3310,40 @@ export class BedrockRealmBot {
           this.inventorySlots[candidate.slot] = rawDst ? { ...rawDst } : null;
           equipped.push(candidate.name.replace('minecraft:', ''));
           await new Promise((res) => setTimeout(res, 90));
+        } else {
+          // Fallback: pull armor piece into hotbar and right-click in air to equip directly in Bedrock!
+          const pulled = await this.ensureHotbarHasMatchingItem(new RegExp(`:${tiers[r]}_${p.suffix}$`));
+          if (pulled.found) {
+            this.selectHotbarSlot(pulled.slot);
+            await new Promise((res) => setTimeout(res, 80));
+            const heldArmor = this.inventorySlots[pulled.slot] || EMPTY_ITEM;
+            this.client.queue('inventory_transaction', {
+              transaction: {
+                legacy: { legacy_request_id: 0 },
+                transaction_type: 'item_use',
+                actions: [],
+                transaction_data: {
+                  action_type: 'click_air',
+                  trigger_type: 'unknown',
+                  block_position: { x: 0, y: 0, z: 0 },
+                  face: 255,
+                  hotbar_slot: pulled.slot,
+                  hand: 'main_hand',
+                  held_item: heldArmor,
+                  player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
+                  click_pos: { x: 0, y: 0, z: 0 },
+                  block_runtime_id: 0,
+                  client_prediction: 'success',
+                  client_cooldown_state: 'off',
+                },
+              },
+            });
+            await new Promise((res) => setTimeout(res, 220));
+            const afterArmor = this.formatItem(this.armorSlots[p.slot])?.name || '';
+            if (afterArmor.endsWith(`:${tiers[r]}_${p.suffix}`) || !this.inventorySlots[pulled.slot]?.network_id) {
+              equipped.push(candidate.name.replace('minecraft:', ''));
+            }
+          }
         }
         break;
       }
