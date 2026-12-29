@@ -206,6 +206,7 @@ export class SteveBrain {
     this.buildStepRetries = 0;
     this.baseStepRetries = 0;
     this.lastAutoCraftTryAt = {};
+    this.geminiBackoffUntil = 0;
   }
 
   getProviderConfig() {
@@ -1777,7 +1778,30 @@ export class SteveBrain {
     else if (a === 'north' || a === '-z' || a === 'z-') { dz = -1; axisLabel = '-Z (north)'; }
     else if (a === 'down' || a === '-y') { dy = -1; axisLabel = '-Y (down)'; }
     else if (a === 'up' || a === '+y') { dy = 1; axisLabel = '+Y (up)'; }
-    else {
+    else if (Number.isFinite(Number(x)) && Number.isFinite(Number(z))) {
+      // Point axis from Steve/speaker INTO the target coordinates so he mines cleanly into the stone wall!
+      const fromPos = speaker?.position || this.bot.position;
+      const vx = Math.floor(Number(x)) - fromPos.x;
+      const vz = Math.floor(Number(z)) - fromPos.z;
+      if (Math.abs(vx) >= Math.abs(vz) && Math.abs(vx) > 0.4) {
+        dx = vx >= 0 ? 1 : -1;
+        axisLabel = dx > 0 ? '+X (east)' : '-X (west)';
+      } else if (Math.abs(vz) > 0.4) {
+        dz = vz >= 0 ? 1 : -1;
+        axisLabel = dz > 0 ? '+Z (south)' : '-Z (north)';
+      } else {
+        const rad = (refYaw * Math.PI) / 180;
+        const fx = -Math.sin(rad);
+        const fz = Math.cos(rad);
+        if (Math.abs(fx) >= Math.abs(fz)) {
+          dx = fx >= 0 ? 1 : -1;
+          axisLabel = dx > 0 ? '+X (east)' : '-X (west)';
+        } else {
+          dz = fz >= 0 ? 1 : -1;
+          axisLabel = dz > 0 ? '+Z (south)' : '-Z (north)';
+        }
+      }
+    } else {
       // Snap yaw to nearest Minecraft cardinal axis: 0=+Z (south), 90=-X (west), 180/-180=-Z (north), -90=+X (east)
       const rad = (refYaw * Math.PI) / 180;
       const fx = -Math.sin(rad);
@@ -1865,20 +1889,18 @@ export class SteveBrain {
       await this.bot.travelTo({ x: standX, y: ty + 1, z: standZ, stopRadius: 1.5, sprint: false, maxDurationMs: 10000 });
     }
 
-    // Mine 2 blocks on horizontal axis (head y+1 + foot y) so Steve can walk cleanly straight through his tunnel!
+    // Mine 2 blocks on horizontal axis (head y+1 + foot y) using AUTO exposed face + pickaxe-scaled break time!
     const targets = s.dy === 0
-      ? [{ x: tx, y: ty + 1, z: tz }, { x: tx, y: ty, z: tz }]
+      ? [{ x: tx, y: ty, z: tz }, { x: tx, y: ty + 1, z: tz }]
       : [{ x: tx, y: ty, z: tz }];
 
     for (const blk of targets) {
       try {
-        // Use digBlock directly after verifying ProtectedZone (allows explicit player-directed mining outside ProtectedZones!)
         const savedStrict = this.rules.data.minWildWoodBufferBlocks;
         try {
-          // Player explicitly commanded mining at these coordinates; still enforces ProtectedZone lock!
           if (this.rules.checkProtected(blk)) throw new Error('Inside Protected Zone');
           this.rules.data.minWildWoodBufferBlocks = 0;
-          await this.bot.digBlock({ x: blk.x, y: blk.y, z: blk.z, face: 'up', durationMs: 950 });
+          await this.bot.digBlock({ x: blk.x, y: blk.y, z: blk.z, face: 'auto' });
         } finally {
           this.rules.data.minWildWoodBufferBlocks = savedStrict;
         }
@@ -1984,35 +2006,36 @@ export class SteveBrain {
       return true;
     }
 
-    // 4. Mine at coordinates or along same X/Y/Z axis!
-    // Matches: "mine at 110 75 -30", "mine 110, 75, -30 east", "mine here", "mine north", "mine +x", "dig here"
-    const mineCoordsMatch = stripped.match(/^(?:mine|dig)(?:\s+at|\s+near|\s+around)?\s+(-?\d+)[,\s]+(-?\d+)[,\s]+(-?\d+)(?:\s+(east|west|north|south|\+x|-x|\+z|-z|up|down|\+y|-y))?/i);
-    if (mineCoordsMatch) {
-      try {
-        const s = this.startMiningSession({
-          x: Number(mineCoordsMatch[1]),
-          y: Number(mineCoordsMatch[2]),
-          z: Number(mineCoordsMatch[3]),
-          axis: mineCoordsMatch[4] || null,
-          requestedBy: sender,
-        });
-        this.say(`on it! mining at (${s.origin.x},${s.origin.y},${s.origin.z}) along ${s.axisLabel} - ill pause and check with u after ${s.checkEvery} blocks!`, { allowDuplicate: true });
-      } catch (err) {
-        this.say(`cant mine there: ${err?.message || err}`, { allowDuplicate: true });
+    // 4. Mine at coordinates or along same X/Y/Z axis — matches ANY natural phrasing!
+    // Supports: "mine at -36, 49, 76", "mine -36.49,76", "help me mine at -36 49 76", "mine with me", "mine this stone", "mine here", "mine west"
+    if (/\b(mine|mining|dig|digging|break|clear)\b/i.test(stripped) && !/\b(stop|dont|don't|quit|cancel)\b/i.test(stripped)) {
+      const coordsMatch = stripped.match(/(-?\d+)[,.\s]+(-?\d+)[,.\s]+(-?\d+)/);
+      const dirMatch = stripped.match(/\b(east|west|north|south|\+x|-x|\+z|-z|up|down|\+y|-y)\b/i);
+      const axis = dirMatch ? dirMatch[1].toLowerCase() : null;
+      if (coordsMatch) {
+        try {
+          const s = this.startMiningSession({
+            x: Number(coordsMatch[1]),
+            y: Number(coordsMatch[2]),
+            z: Number(coordsMatch[3]),
+            axis,
+            requestedBy: sender,
+          });
+          this.say(`on it! mining at (${s.origin.x},${s.origin.y},${s.origin.z}) along ${s.axisLabel} - ill pause and ask after ${s.checkEvery} blocks!`, { allowDuplicate: true });
+        } catch (err) {
+          this.say(`cant mine there: ${err?.message || err}`, { allowDuplicate: true });
+        }
+        return true;
       }
-      return true;
-    }
-    const mineDirMatch = stripped.match(/^(?:mine|dig)(?:\s+(here|straight|forward|east|west|north|south|\+x|-x|\+z|-z|up|down|\+y|-y))$/i);
-    if (mineDirMatch) {
-      try {
-        const dirWord = mineDirMatch[1].toLowerCase();
-        const axis = ['here', 'straight', 'forward'].includes(dirWord) ? null : dirWord;
-        const s = this.startMiningSession({ axis, requestedBy: sender });
-        this.say(`on it! mining from (${s.origin.x},${s.origin.y},${s.origin.z}) along ${s.axisLabel} - ill ask after ${s.checkEvery} blocks!`, { allowDuplicate: true });
-      } catch (err) {
-        this.say(`cant mine here: ${err?.message || err}`, { allowDuplicate: true });
+      if (/\b(with me|here|this|stone|rock|wall|block|tunnel|straight|forward|start mining|help me mine|east|west|north|south|\+x|-x|\+z|-z|up|down)\b/i.test(stripped) || /^(mine|dig)$/i.test(stripped)) {
+        try {
+          const s = this.startMiningSession({ axis, requestedBy: sender });
+          this.say(`on it! mining right here from (${s.origin.x},${s.origin.y},${s.origin.z}) along ${s.axisLabel} - ill pause and ask after ${s.checkEvery} blocks!`, { allowDuplicate: true });
+        } catch (err) {
+          this.say(`cant mine here: ${err?.message || err}`, { allowDuplicate: true });
+        }
+        return true;
       }
-      return true;
     }
 
     // 5. Follow / Stop / Stay / Come here!
@@ -2488,18 +2511,24 @@ export class SteveBrain {
    */
   async askFastBrain(prompt) {
     const provider = this.getProviderConfig();
-    if (provider.geminiKey) {
+    if (provider.geminiKey && Date.now() >= this.geminiBackoffUntil) {
       try {
         return await this.askGemini(provider, prompt);
       } catch (err) {
-        this.log(`Gemini fast tier failed (${err?.message || err}), trying paid fast fallback...`);
+        const msg = err?.message || String(err);
+        if (msg.includes('HTTP 429')) {
+          this.geminiBackoffUntil = Date.now() + 15 * 60 * 1000;
+          this.log('Gemini free daily quota hit (429) — backing off 15m (all direct commands still work 100% locally!)');
+          return null;
+        }
+        this.log(`Gemini fast tier failed (${msg}), trying fallback...`);
         if (provider.anthropicKey) {
           return await this.askAnthropic(provider, prompt, { model: provider.anthropicFastModel, system: this.persona, maxTokens: 220 });
         }
         if (provider.openaiKey) {
           return await this.askOpenAI(provider, prompt, { model: provider.openaiFastModel, system: this.persona, maxTokens: 220 });
         }
-        throw err;
+        return null;
       }
     }
     if (provider.anthropicKey) {

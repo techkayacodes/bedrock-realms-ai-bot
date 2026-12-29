@@ -1253,7 +1253,28 @@ export class BedrockRealmBot {
     };
   }
 
-  async digBlock({ x, y, z, face = 'up', durationMs = 1200 }) {
+  computeExposedBlockFace(bx, by, bz) {
+    const dx = this.position.x - (bx + 0.5);
+    const dy = this.position.y - (by + 0.5);
+    const dz = this.position.z - (bz + 0.5);
+    const ax = Math.abs(dx);
+    const ay = Math.abs(dy);
+    const az = Math.abs(dz);
+    if (ax >= ay && ax >= az) return dx >= 0 ? FACE_MAP.east : FACE_MAP.west;
+    if (az >= ax && az >= ay) return dz >= 0 ? FACE_MAP.south : FACE_MAP.north;
+    return dy >= 0 ? FACE_MAP.up : FACE_MAP.down;
+  }
+
+  estimatePickaxeBreakMs() {
+    const held = this.formatItem(this.inventorySlots[this.selectedHotbarSlot])?.name || '';
+    if (held.includes('netherite_pickaxe') || held.includes('diamond_pickaxe')) return 650;
+    if (held.includes('iron_pickaxe') || held.includes('golden_pickaxe')) return 900;
+    if (held.includes('stone_pickaxe')) return 1200;
+    if (held.includes('wooden_pickaxe')) return 1700;
+    return 2400;
+  }
+
+  async digBlock({ x, y, z, face = 'auto', durationMs = null }) {
     this.ensureSpawned();
     const bx = Math.floor(x);
     const by = Math.floor(y);
@@ -1261,33 +1282,48 @@ export class BedrockRealmBot {
     if (this.rules) {
       this.rules.assertCanModifyBlock({ x: bx, y: by, z: bz }, 'dig');
     }
-    const faceId = typeof face === 'number' ? face : (FACE_MAP[String(face).toLowerCase()] ?? 1);
-    const clampedMs = Math.max(150, Math.min(8000, durationMs));
+    const faceId =
+      typeof face === 'number'
+        ? face
+        : !face || String(face).toLowerCase() === 'auto'
+          ? this.computeExposedBlockFace(bx, by, bz)
+          : (FACE_MAP[String(face).toLowerCase()] ?? this.computeExposedBlockFace(bx, by, bz));
+    const effectiveMs = durationMs != null ? Number(durationMs) : this.estimatePickaxeBreakMs();
+    const clampedMs = Math.max(250, Math.min(8000, effectiveMs));
     this.lookAt({ x: bx + 0.5, y: by + 0.5, z: bz + 0.5 });
 
     const pos = { x: bx, y: by, z: bz };
+    const bpKey = `${bx},${by},${bz}`;
+    const runtimeId = this.knownBlockRuntimeIds.get(bpKey) ?? 0;
+
+    // Tick 0: start_break on the exposed face pointing toward Steve
     this.pendingTickActions.push({
       extraInputFlags: ['block_action'],
       block_action: [{ action: 'start_break', position: pos, face: faceId }],
     });
     this.swingArm('main_hand');
 
-    const steps = Math.max(1, Math.floor(clampedMs / 150));
+    // Every 50ms tick: send continue_break + crack_break so BDS server-authoritative breaking advances smoothly!
+    const steps = Math.max(4, Math.ceil(clampedMs / 50));
     for (let i = 0; i < steps; i++) {
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 50));
       this.pendingTickActions.push({
         extraInputFlags: ['block_action'],
-        block_action: [{ action: 'crack_break', position: pos, face: faceId }],
+        block_action: [
+          { action: 'continue_break', position: pos, face: faceId },
+          { action: 'crack_break', position: pos, face: faceId },
+        ],
       });
-      if (i % 2 === 0) this.swingArm('main_hand');
+      if (i % 4 === 0) this.swingArm('main_hand');
     }
 
+    // Final tick: predict_break BEFORE stop_break + item_interact break_block!
     const heldRaw = this.inventorySlots[this.selectedHotbarSlot] || EMPTY_ITEM;
     this.pendingTickActions.push({
       extraInputFlags: ['block_action', 'item_interact'],
       block_action: [
-        { action: 'stop_break', position: pos, face: faceId },
         { action: 'predict_break', position: pos, face: faceId },
+        { action: 'stop_break', position: pos, face: faceId },
       ],
       transaction: {
         legacy: { legacy_request_id: 0 },
@@ -1302,15 +1338,17 @@ export class BedrockRealmBot {
           held_item: heldRaw,
           player_pos: { x: this.position.x, y: this.position.y, z: this.position.z },
           click_pos: { x: 0.5, y: 0.5, z: 0.5 },
-          block_runtime_id: 0,
+          block_runtime_id: runtimeId,
           client_prediction: 'success',
           client_cooldown_state: 'off',
         },
       },
     });
-    await new Promise((r) => setTimeout(r, 200));
+    this.swingArm('main_hand');
+    await new Promise((r) => setTimeout(r, 180));
     return {
       dug: pos,
+      faceId,
       durationMs: clampedMs,
       position: { ...this.position },
     };
